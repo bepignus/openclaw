@@ -6,19 +6,12 @@ import {
   loadSessionStore,
   resolveAgentIdFromSessionKey,
   resolveStorePath,
-  updateSessionStore,
   type SessionEntry,
 } from "../config/sessions.js";
-import { ensureContextEnginesInitialized } from "../context-engine/init.js";
-import { resolveContextEngine } from "../context-engine/registry.js";
-import type { SubagentEndReason } from "../context-engine/types.js";
 import { callGateway } from "../gateway/call.js";
 import { onAgentEvent } from "../infra/agent-events.js";
-import { createSubsystemLogger } from "../logging/subsystem.js";
 import { defaultRuntime } from "../runtime.js";
-import { emitSessionLifecycleEvent } from "../sessions/session-lifecycle-events.js";
 import { type DeliveryContext, normalizeDeliveryContext } from "../utils/delivery-context.js";
-import { ensureRuntimePluginsLoaded } from "./runtime-plugins.js";
 import { resetAnnounceQueuesForTests } from "./subagent-announce-queue.js";
 import {
   captureSubagentCompletionReply,
@@ -47,7 +40,6 @@ import {
   countPendingDescendantRunsExcludingRunFromRuns,
   countPendingDescendantRunsFromRuns,
   findRunIdsByChildSessionKeyFromRuns,
-  listRunsForControllerFromRuns,
   listDescendantRunsForRequesterFromRuns,
   listRunsForRequesterFromRuns,
   resolveRequesterForChildSessionFromRuns,
@@ -62,7 +54,6 @@ import type { SubagentRunRecord } from "./subagent-registry.types.js";
 import { resolveAgentTimeoutMs } from "./timeout.js";
 
 export type { SubagentRunRecord } from "./subagent-registry.types.js";
-const log = createSubsystemLogger("agents/subagent-registry");
 
 const subagentRuns = new Map<string, SubagentRunRecord>();
 let sweeper: NodeJS.Timeout | null = null;
@@ -150,78 +141,6 @@ function findSessionEntryByKey(store: Record<string, SessionEntry>, sessionKey: 
     }
   }
   return undefined;
-}
-
-export function resolveSubagentSessionStatus(
-  entry: Pick<SubagentRunRecord, "endedAt" | "endedReason" | "outcome"> | null | undefined,
-): SessionEntry["status"] {
-  if (!entry) {
-    return undefined;
-  }
-  if (!entry.endedAt) {
-    return "running";
-  }
-  if (entry.endedReason === SUBAGENT_ENDED_REASON_KILLED) {
-    return "killed";
-  }
-  const status = entry.outcome?.status;
-  if (status === "error") {
-    return "failed";
-  }
-  if (status === "timeout") {
-    return "timeout";
-  }
-  return "done";
-}
-
-async function persistSubagentSessionTiming(entry: SubagentRunRecord) {
-  const childSessionKey = entry.childSessionKey?.trim();
-  if (!childSessionKey) {
-    return;
-  }
-
-  const cfg = loadConfig();
-  const agentId = resolveAgentIdFromSessionKey(childSessionKey);
-  const storePath = resolveStorePath(cfg.session?.store, { agentId });
-  const startedAt = getSubagentSessionStartedAt(entry);
-  const endedAt =
-    typeof entry.endedAt === "number" && Number.isFinite(entry.endedAt) ? entry.endedAt : undefined;
-  const runtimeMs =
-    endedAt !== undefined
-      ? getSubagentSessionRuntimeMs(entry, endedAt)
-      : getSubagentSessionRuntimeMs(entry);
-  const status = resolveSubagentSessionStatus(entry);
-
-  await updateSessionStore(storePath, (store) => {
-    const sessionEntry = findSessionEntryByKey(store, childSessionKey);
-    if (!sessionEntry) {
-      return;
-    }
-
-    if (typeof startedAt === "number" && Number.isFinite(startedAt)) {
-      sessionEntry.startedAt = startedAt;
-    } else {
-      delete sessionEntry.startedAt;
-    }
-
-    if (typeof endedAt === "number" && Number.isFinite(endedAt)) {
-      sessionEntry.endedAt = endedAt;
-    } else {
-      delete sessionEntry.endedAt;
-    }
-
-    if (typeof runtimeMs === "number" && Number.isFinite(runtimeMs)) {
-      sessionEntry.runtimeMs = runtimeMs;
-    } else {
-      delete sessionEntry.runtimeMs;
-    }
-
-    if (status) {
-      sessionEntry.status = status;
-    } else {
-      delete sessionEntry.status;
-    }
-  });
 }
 
 function resolveSubagentRunOrphanReason(params: {
@@ -384,29 +303,6 @@ function schedulePendingLifecycleError(params: { runId: string; endedAt: number;
     endedAt: params.endedAt,
     error: params.error,
   });
-}
-
-async function notifyContextEngineSubagentEnded(params: {
-  childSessionKey: string;
-  reason: SubagentEndReason;
-  workspaceDir?: string;
-}) {
-  try {
-    const cfg = loadConfig();
-    ensureRuntimePluginsLoaded({
-      config: cfg,
-      workspaceDir: params.workspaceDir,
-      allowGatewaySubagentBinding: true,
-    });
-    ensureContextEnginesInitialized();
-    const engine = await resolveContextEngine(cfg);
-    if (!engine.onSubagentEnded) {
-      return;
-    }
-    await engine.onSubagentEnded(params);
-  } catch (err) {
-    log.warn("context-engine onSubagentEnded failed (best-effort)", { err });
-  }
 }
 
 function suppressAnnounceForSteerRestart(entry?: SubagentRunRecord) {
@@ -580,33 +476,7 @@ async function completeSubagentRun(params: {
     persistSubagentRuns();
   }
 
-  try {
-    await persistSubagentSessionTiming(entry);
-  } catch (err) {
-    log.warn("failed to persist subagent session timing", {
-      err,
-      runId: entry.runId,
-      childSessionKey: entry.childSessionKey,
-    });
-  }
-
   const suppressedForSteerRestart = suppressAnnounceForSteerRestart(entry);
-  if (mutated && !suppressedForSteerRestart) {
-    // The gateway also emits sessions.changed directly from raw lifecycle
-    // events, but for subagent sessions the visible status comes from this
-    // registry. When a restarted follow-up run ends, the raw lifecycle `end`
-    // event can reach websocket subscribers before this registry records
-    // endedAt/outcome, leaving the dashboard stuck on the stale "running"
-    // snapshot. Emit a follow-up lifecycle change after persisting the
-    // registry update so subscribers receive the authoritative completed
-    // status.
-    emitSessionLifecycleEvent({
-      sessionKey: entry.childSessionKey,
-      reason: "subagent-status",
-      parentSessionKey: entry.requesterSessionKey,
-      label: entry.label,
-    });
-  }
   const shouldEmitEndedHook =
     !suppressedForSteerRestart &&
     shouldEmitEndedHookForRun({
@@ -641,23 +511,12 @@ function startSubagentAnnounceCleanupFlow(runId: string, entry: SubagentRunRecor
     return false;
   }
   const requesterOrigin = normalizeDeliveryContext(entry.requesterOrigin);
-  const finalizeAnnounceCleanup = (didAnnounce: boolean) => {
-    void finalizeSubagentCleanup(runId, entry.cleanup, didAnnounce).catch((err) => {
-      defaultRuntime.log(`[warn] subagent cleanup finalize failed (${runId}): ${String(err)}`);
-      const current = subagentRuns.get(runId);
-      if (!current || current.cleanupCompletedAt) {
-        return;
-      }
-      current.cleanupHandled = false;
-      persistSubagentRuns();
-    });
-  };
-
   void runSubagentAnnounceFlow({
     childSessionKey: entry.childSessionKey,
     childRunId: entry.runId,
     requesterSessionKey: entry.requesterSessionKey,
     requesterOrigin,
+    requesterMessageId: entry.requesterMessageId,
     requesterDisplayKey: entry.requesterDisplayKey,
     task: entry.task,
     timeoutMs: SUBAGENT_ANNOUNCE_TIMEOUT_MS,
@@ -674,13 +533,13 @@ function startSubagentAnnounceCleanupFlow(runId: string, entry: SubagentRunRecor
     wakeOnDescendantSettle: entry.wakeOnDescendantSettle === true,
   })
     .then((didAnnounce) => {
-      finalizeAnnounceCleanup(didAnnounce);
+      void finalizeSubagentCleanup(runId, entry.cleanup, didAnnounce);
     })
     .catch((error) => {
       defaultRuntime.log(
         `[warn] Subagent announce flow failed during cleanup for run ${runId}: ${String(error)}`,
       );
-      finalizeAnnounceCleanup(false);
+      void finalizeSubagentCleanup(runId, entry.cleanup, false);
     });
   return true;
 }
@@ -795,19 +654,6 @@ function restoreSubagentRunsOnce() {
     for (const runId of subagentRuns.keys()) {
       resumeSubagentRun(runId);
     }
-
-    // Schedule orphan recovery for subagent sessions that were aborted
-    // by a SIGUSR1 reload. This runs after a short delay to let the
-    // gateway fully bootstrap first. Dynamic import to avoid increasing
-    // startup memory footprint. (#47711)
-    void import("./subagent-orphan-recovery.js").then(
-      ({ scheduleOrphanRecovery }) => {
-        scheduleOrphanRecovery({ getActiveRuns: () => subagentRuns });
-      },
-      () => {
-        // Ignore import failures — orphan recovery is best-effort.
-      },
-    );
   } catch {
     // ignore restore failures
   }
@@ -816,10 +662,7 @@ function restoreSubagentRunsOnce() {
 function resolveArchiveAfterMs(cfg?: ReturnType<typeof loadConfig>) {
   const config = cfg ?? loadConfig();
   const minutes = config.agents?.defaults?.subagents?.archiveAfterMinutes ?? 60;
-  if (!Number.isFinite(minutes) || minutes < 0) {
-    return undefined;
-  }
-  if (minutes === 0) {
+  if (!Number.isFinite(minutes) || minutes <= 0) {
     return undefined;
   }
   return Math.max(1, Math.floor(minutes)) * 60_000;
@@ -858,11 +701,6 @@ async function sweepSubagentRuns() {
       continue;
     }
     clearPendingLifecycleError(runId);
-    void notifyContextEngineSubagentEnded({
-      childSessionKey: entry.childSessionKey,
-      reason: "swept",
-      workspaceDir: entry.workspaceDir,
-    });
     subagentRuns.delete(runId);
     mutated = true;
     // Archive/purge is terminal for the run record; remove any retained attachments too.
@@ -912,9 +750,6 @@ function ensureListener() {
         const startedAt = typeof evt.data?.startedAt === "number" ? evt.data.startedAt : undefined;
         if (startedAt) {
           entry.startedAt = startedAt;
-          if (typeof entry.sessionStartedAt !== "number") {
-            entry.sessionStartedAt = startedAt;
-          }
           persistSubagentRuns();
         }
         return;
@@ -1070,8 +905,9 @@ async function finalizeSubagentCleanup(
     return;
   }
 
-  // Keep both cleanup modes retryable after deferred/failed announce.
-  // Delete-mode is finalized only after announce succeeds or give-up triggers.
+  // Allow retry on the next wake if announce was deferred or failed.
+  // Applies to both keep/delete cleanup modes so delete-runs are only removed
+  // after a successful announce (or terminal give-up).
   entry.cleanupHandled = false;
   // Clear the in-flight resume marker so the scheduled retry can run again.
   resumedRuns.delete(runId);
@@ -1135,21 +971,11 @@ function completeCleanupBookkeeping(params: {
 }) {
   if (params.cleanup === "delete") {
     clearPendingLifecycleError(params.runId);
-    void notifyContextEngineSubagentEnded({
-      childSessionKey: params.entry.childSessionKey,
-      reason: "deleted",
-      workspaceDir: params.entry.workspaceDir,
-    });
     subagentRuns.delete(params.runId);
     persistSubagentRuns();
     retryDeferredCompletedAnnounces(params.runId);
     return;
   }
-  void notifyContextEngineSubagentEnded({
-    childSessionKey: params.entry.childSessionKey,
-    reason: "completed",
-    workspaceDir: params.entry.workspaceDir,
-  });
   params.entry.cleanupCompletedAt = params.completedAt;
   persistSubagentRuns();
   retryDeferredCompletedAnnounces(params.runId);
@@ -1255,51 +1081,6 @@ export function clearSubagentRunSteerRestart(runId: string) {
   return true;
 }
 
-function resolveSubagentSessionStartedAt(
-  entry: Pick<SubagentRunRecord, "sessionStartedAt" | "startedAt" | "createdAt">,
-): number | undefined {
-  if (typeof entry.sessionStartedAt === "number" && Number.isFinite(entry.sessionStartedAt)) {
-    return entry.sessionStartedAt;
-  }
-  if (typeof entry.startedAt === "number" && Number.isFinite(entry.startedAt)) {
-    return entry.startedAt;
-  }
-  return typeof entry.createdAt === "number" && Number.isFinite(entry.createdAt)
-    ? entry.createdAt
-    : undefined;
-}
-
-export function getSubagentSessionStartedAt(
-  entry: Pick<SubagentRunRecord, "sessionStartedAt" | "startedAt" | "createdAt"> | null | undefined,
-): number | undefined {
-  return entry ? resolveSubagentSessionStartedAt(entry) : undefined;
-}
-
-export function getSubagentSessionRuntimeMs(
-  entry:
-    | Pick<SubagentRunRecord, "startedAt" | "endedAt" | "accumulatedRuntimeMs">
-    | null
-    | undefined,
-  now = Date.now(),
-): number | undefined {
-  if (!entry) {
-    return undefined;
-  }
-
-  const accumulatedRuntimeMs =
-    typeof entry.accumulatedRuntimeMs === "number" && Number.isFinite(entry.accumulatedRuntimeMs)
-      ? Math.max(0, entry.accumulatedRuntimeMs)
-      : 0;
-
-  if (typeof entry.startedAt !== "number" || !Number.isFinite(entry.startedAt)) {
-    return entry.accumulatedRuntimeMs != null ? accumulatedRuntimeMs : undefined;
-  }
-
-  const currentRunEndedAt =
-    typeof entry.endedAt === "number" && Number.isFinite(entry.endedAt) ? entry.endedAt : now;
-  return Math.max(0, accumulatedRuntimeMs + Math.max(0, currentRunEndedAt - entry.startedAt));
-}
-
 export function replaceSubagentRunAfterSteer(params: {
   previousRunId: string;
   nextRunId: string;
@@ -1330,28 +1111,15 @@ export function replaceSubagentRunAfterSteer(params: {
   const archiveAfterMs = resolveArchiveAfterMs(cfg);
   const spawnMode = source.spawnMode === "session" ? "session" : "run";
   const archiveAtMs =
-    spawnMode === "session" || source.cleanup === "keep"
-      ? undefined
-      : archiveAfterMs
-        ? now + archiveAfterMs
-        : undefined;
+    spawnMode === "session" ? undefined : archiveAfterMs ? now + archiveAfterMs : undefined;
   const runTimeoutSeconds = params.runTimeoutSeconds ?? source.runTimeoutSeconds ?? 0;
   const waitTimeoutMs = resolveSubagentWaitTimeoutMs(cfg, runTimeoutSeconds);
   const preserveFrozenResultFallback = params.preserveFrozenResultFallback === true;
-  const sessionStartedAt = resolveSubagentSessionStartedAt(source) ?? now;
-  const accumulatedRuntimeMs =
-    getSubagentSessionRuntimeMs(
-      source,
-      typeof source.endedAt === "number" ? source.endedAt : now,
-    ) ?? 0;
 
   const next: SubagentRunRecord = {
     ...source,
     runId: nextRunId,
-    createdAt: now,
     startedAt: now,
-    sessionStartedAt,
-    accumulatedRuntimeMs,
     endedAt: undefined,
     endedReason: undefined,
     endedHookEmittedAt: undefined,
@@ -1386,15 +1154,14 @@ export function replaceSubagentRunAfterSteer(params: {
 export function registerSubagentRun(params: {
   runId: string;
   childSessionKey: string;
-  controllerSessionKey?: string;
   requesterSessionKey: string;
   requesterOrigin?: DeliveryContext;
+  requesterMessageId?: string;
   requesterDisplayKey: string;
   task: string;
   cleanup: "delete" | "keep";
   label?: string;
   model?: string;
-  workspaceDir?: string;
   runTimeoutSeconds?: number;
   expectsCompletionMessage?: boolean;
   spawnMode?: "run" | "session";
@@ -1407,20 +1174,19 @@ export function registerSubagentRun(params: {
   const archiveAfterMs = resolveArchiveAfterMs(cfg);
   const spawnMode = params.spawnMode === "session" ? "session" : "run";
   const archiveAtMs =
-    spawnMode === "session" || params.cleanup === "keep"
-      ? undefined
-      : archiveAfterMs
-        ? now + archiveAfterMs
-        : undefined;
+    spawnMode === "session" ? undefined : archiveAfterMs ? now + archiveAfterMs : undefined;
   const runTimeoutSeconds = params.runTimeoutSeconds ?? 0;
   const waitTimeoutMs = resolveSubagentWaitTimeoutMs(cfg, runTimeoutSeconds);
   const requesterOrigin = normalizeDeliveryContext(params.requesterOrigin);
   subagentRuns.set(params.runId, {
     runId: params.runId,
     childSessionKey: params.childSessionKey,
-    controllerSessionKey: params.controllerSessionKey ?? params.requesterSessionKey,
     requesterSessionKey: params.requesterSessionKey,
     requesterOrigin,
+    requesterMessageId:
+      typeof params.requesterMessageId === "string" && params.requesterMessageId.trim()
+        ? params.requesterMessageId.trim()
+        : undefined,
     requesterDisplayKey: params.requesterDisplayKey,
     task: params.task,
     cleanup: params.cleanup,
@@ -1428,12 +1194,9 @@ export function registerSubagentRun(params: {
     spawnMode,
     label: params.label,
     model: params.model,
-    workspaceDir: params.workspaceDir,
     runTimeoutSeconds,
     createdAt: now,
     startedAt: now,
-    sessionStartedAt: now,
-    accumulatedRuntimeMs: 0,
     archiveAtMs,
     cleanupHandled: false,
     wakeOnDescendantSettle: undefined,
@@ -1453,67 +1216,116 @@ export function registerSubagentRun(params: {
 
 async function waitForSubagentCompletion(runId: string, waitTimeoutMs: number) {
   try {
-    const timeoutMs = Math.max(1, Math.floor(waitTimeoutMs));
-    const wait = await callGateway<{
-      status?: string;
-      startedAt?: number;
-      endedAt?: number;
-      error?: string;
-    }>({
-      method: "agent.wait",
-      params: {
-        runId,
-        timeoutMs,
-      },
-      timeoutMs: timeoutMs + 10_000,
-    });
-    if (wait?.status !== "ok" && wait?.status !== "error" && wait?.status !== "timeout") {
-      return;
-    }
-    const entry = subagentRuns.get(runId);
-    if (!entry) {
-      return;
-    }
-    let mutated = false;
-    if (typeof wait.startedAt === "number") {
-      entry.startedAt = wait.startedAt;
-      if (typeof entry.sessionStartedAt !== "number") {
-        entry.sessionStartedAt = wait.startedAt;
+    const startedAt = Date.now();
+    const hardTimeoutMs = Math.max(1, Math.floor(waitTimeoutMs));
+    // Very large timeout values represent "effectively no hard deadline" (e.g., runTimeoutSeconds=0
+    // mapped through timer-safe max values). Keep polling in that mode instead of forcing timeout.
+    const hasHardTimeout = hardTimeoutMs < 2_147_000_000;
+    const deadlineAt = hasHardTimeout ? startedAt + hardTimeoutMs : Number.POSITIVE_INFINITY;
+    const pollTimeoutMs = 60_000;
+    const progressEveryMs = 15 * 60_000;
+    const stalledWarnAtMs = 20 * 60_000;
+    let nextProgressAt = startedAt + progressEveryMs;
+    let stalledWarned = false;
+
+    while (true) {
+      const now = Date.now();
+      const remainingMs = deadlineAt - now;
+      if (remainingMs <= 0) {
+        const entry = subagentRuns.get(runId);
+        if (!entry) {
+          return;
+        }
+        const endedAt = Date.now();
+        entry.endedAt = endedAt;
+        entry.outcome = { status: "timeout" };
+        persistSubagentRuns();
+        await completeSubagentRun({
+          runId,
+          endedAt,
+          outcome: { status: "timeout" },
+          reason: SUBAGENT_ENDED_REASON_COMPLETE,
+          sendFarewell: true,
+          accountId: entry.requesterOrigin?.accountId,
+          triggerCleanup: true,
+        });
+        return;
       }
-      mutated = true;
+
+      const timeoutMs = Math.max(1, Math.min(pollTimeoutMs, remainingMs));
+      const wait = await callGateway<{
+        status?: string;
+        startedAt?: number;
+        endedAt?: number;
+        error?: string;
+      }>({
+        method: "agent.wait",
+        params: {
+          runId,
+          timeoutMs,
+        },
+        timeoutMs: timeoutMs + 10_000,
+      });
+
+      if (wait?.status === "timeout") {
+        const elapsedMs = Date.now() - startedAt;
+        if (elapsedMs >= nextProgressAt - startedAt) {
+          defaultRuntime.log(
+            `[info] Subagent wait progress run=${runId} elapsed=${Math.round(elapsedMs / 1000)}s`,
+          );
+          nextProgressAt += progressEveryMs;
+        }
+        if (!stalledWarned && elapsedMs >= stalledWarnAtMs) {
+          stalledWarned = true;
+          defaultRuntime.log(
+            `[warn] Subagent wait appears stalled run=${runId} elapsed=${Math.round(elapsedMs / 1000)}s`,
+          );
+        }
+        continue;
+      }
+
+      if (wait?.status !== "ok" && wait?.status !== "error") {
+        return;
+      }
+      const entry = subagentRuns.get(runId);
+      if (!entry) {
+        return;
+      }
+      let mutated = false;
+      if (typeof wait.startedAt === "number") {
+        entry.startedAt = wait.startedAt;
+        mutated = true;
+      }
+      if (typeof wait.endedAt === "number") {
+        entry.endedAt = wait.endedAt;
+        mutated = true;
+      }
+      if (!entry.endedAt) {
+        entry.endedAt = Date.now();
+        mutated = true;
+      }
+      const waitError = typeof wait.error === "string" ? wait.error : undefined;
+      const outcome: SubagentRunOutcome =
+        wait.status === "error" ? { status: "error", error: waitError } : { status: "ok" };
+      if (!runOutcomesEqual(entry.outcome, outcome)) {
+        entry.outcome = outcome;
+        mutated = true;
+      }
+      if (mutated) {
+        persistSubagentRuns();
+      }
+      await completeSubagentRun({
+        runId,
+        endedAt: entry.endedAt,
+        outcome,
+        reason:
+          wait.status === "error" ? SUBAGENT_ENDED_REASON_ERROR : SUBAGENT_ENDED_REASON_COMPLETE,
+        sendFarewell: true,
+        accountId: entry.requesterOrigin?.accountId,
+        triggerCleanup: true,
+      });
+      return;
     }
-    if (typeof wait.endedAt === "number") {
-      entry.endedAt = wait.endedAt;
-      mutated = true;
-    }
-    if (!entry.endedAt) {
-      entry.endedAt = Date.now();
-      mutated = true;
-    }
-    const waitError = typeof wait.error === "string" ? wait.error : undefined;
-    const outcome: SubagentRunOutcome =
-      wait.status === "error"
-        ? { status: "error", error: waitError }
-        : wait.status === "timeout"
-          ? { status: "timeout" }
-          : { status: "ok" };
-    if (!runOutcomesEqual(entry.outcome, outcome)) {
-      entry.outcome = outcome;
-      mutated = true;
-    }
-    if (mutated) {
-      persistSubagentRuns();
-    }
-    await completeSubagentRun({
-      runId,
-      endedAt: entry.endedAt,
-      outcome,
-      reason:
-        wait.status === "error" ? SUBAGENT_ENDED_REASON_ERROR : SUBAGENT_ENDED_REASON_COMPLETE,
-      sendFarewell: true,
-      accountId: entry.requesterOrigin?.accountId,
-      triggerCleanup: true,
-    });
   } catch {
     // ignore
   }
@@ -1543,14 +1355,6 @@ export function addSubagentRunForTests(entry: SubagentRunRecord) {
 
 export function releaseSubagentRun(runId: string) {
   clearPendingLifecycleError(runId);
-  const entry = subagentRuns.get(runId);
-  if (entry) {
-    void notifyContextEngineSubagentEnded({
-      childSessionKey: entry.childSessionKey,
-      reason: "released",
-      workspaceDir: entry.workspaceDir,
-    });
-  }
   const didDelete = subagentRuns.delete(runId);
   if (didDelete) {
     persistSubagentRuns();
@@ -1647,13 +1451,6 @@ export function markSubagentRunTerminated(params: {
   if (updated > 0) {
     persistSubagentRuns();
     for (const entry of entriesByChildSessionKey.values()) {
-      void persistSubagentSessionTiming(entry).catch((err) => {
-        log.warn("failed to persist killed subagent session timing", {
-          err,
-          runId: entry.runId,
-          childSessionKey: entry.childSessionKey,
-        });
-      });
       void emitSubagentEndedHookOnce({
         entry,
         reason: SUBAGENT_ENDED_REASON_KILLED,
@@ -1675,13 +1472,6 @@ export function listSubagentRunsForRequester(
   options?: { requesterRunId?: string },
 ): SubagentRunRecord[] {
   return listRunsForRequesterFromRuns(subagentRuns, requesterSessionKey, options);
-}
-
-export function listSubagentRunsForController(controllerSessionKey: string): SubagentRunRecord[] {
-  return listRunsForControllerFromRuns(
-    getSubagentRunsSnapshotForRead(subagentRuns),
-    controllerSessionKey,
-  );
 }
 
 export function countActiveRunsForSession(requesterSessionKey: string): number {
@@ -1721,32 +1511,6 @@ export function listDescendantRunsForRequester(rootSessionKey: string): Subagent
     getSubagentRunsSnapshotForRead(subagentRuns),
     rootSessionKey,
   );
-}
-
-export function getSubagentRunByChildSessionKey(childSessionKey: string): SubagentRunRecord | null {
-  const key = childSessionKey.trim();
-  if (!key) {
-    return null;
-  }
-
-  let latestActive: SubagentRunRecord | null = null;
-  let latestEnded: SubagentRunRecord | null = null;
-  for (const entry of getSubagentRunsSnapshotForRead(subagentRuns).values()) {
-    if (entry.childSessionKey !== key) {
-      continue;
-    }
-    if (typeof entry.endedAt !== "number") {
-      if (!latestActive || entry.createdAt > latestActive.createdAt) {
-        latestActive = entry;
-      }
-      continue;
-    }
-    if (!latestEnded || entry.createdAt > latestEnded.createdAt) {
-      latestEnded = entry;
-    }
-  }
-
-  return latestActive ?? latestEnded;
 }
 
 export function initSubagentRegistry() {
