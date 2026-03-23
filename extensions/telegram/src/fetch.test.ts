@@ -60,6 +60,14 @@ let resolveTelegramTransport: typeof import("./fetch.js").resolveTelegramTranspo
 
 beforeEach(async () => {
   vi.resetModules();
+  vi.stubEnv("HTTP_PROXY", "");
+  vi.stubEnv("http_proxy", "");
+  vi.stubEnv("HTTPS_PROXY", "");
+  vi.stubEnv("https_proxy", "");
+  vi.stubEnv("ALL_PROXY", "");
+  vi.stubEnv("all_proxy", "");
+  vi.stubEnv("NO_PROXY", "");
+  vi.stubEnv("no_proxy", "");
   ({ resolveFetch } = await import("../../../src/infra/fetch.js"));
   ({ resolveTelegramFetch, resolveTelegramTransport } = await import("./fetch.js"));
 });
