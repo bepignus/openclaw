@@ -385,6 +385,7 @@ describe("bot-native-command-menu", () => {
       botIdentity: "bot-cap",
     });
 
+    await vi.waitFor(() => expect(setMyCommands).toHaveBeenCalledTimes(1));
     await vi.advanceTimersByTimeAsync(59_000);
     expect(setMyCommands).toHaveBeenCalledTimes(1);
 
