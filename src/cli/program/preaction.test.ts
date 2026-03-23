@@ -57,6 +57,7 @@ const mockedModuleIds = [
 let registerPreActionHooks: typeof import("./preaction.js").registerPreActionHooks;
 let originalProcessArgv: string[];
 let originalProcessTitle: string;
+let originalProcessTitleDescriptor: PropertyDescriptor | undefined;
 let originalNodeNoWarnings: string | undefined;
 let originalHideBanner: string | undefined;
 let originalForceStderr: boolean;
@@ -76,6 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   originalProcessArgv = [...process.argv];
   originalProcessTitle = process.title;
+  originalProcessTitleDescriptor = Object.getOwnPropertyDescriptor(process, "title");
   originalNodeNoWarnings = process.env.NODE_NO_WARNINGS;
   originalHideBanner = process.env.OPENCLAW_HIDE_BANNER;
   originalForceStderr = loggingState.forceConsoleToStderr;
@@ -86,7 +88,11 @@ beforeEach(() => {
 
 afterEach(() => {
   process.argv = originalProcessArgv;
-  process.title = originalProcessTitle;
+  if (originalProcessTitleDescriptor) {
+    Object.defineProperty(process, "title", originalProcessTitleDescriptor);
+  } else {
+    process.title = originalProcessTitle;
+  }
   loggingState.forceConsoleToStderr = originalForceStderr;
   if (originalNodeNoWarnings === undefined) {
     delete process.env.NODE_NO_WARNINGS;
@@ -174,7 +180,22 @@ describe("registerPreActionHooks", () => {
     await preActionHook(program, actionCommand);
   }
 
+  function captureProcessTitleWrites() {
+    let current = originalProcessTitle;
+    Object.defineProperty(process, "title", {
+      configurable: true,
+      enumerable: originalProcessTitleDescriptor?.enumerable ?? true,
+      get() {
+        return current;
+      },
+      set(value) {
+        current = value;
+      },
+    });
+  }
+
   it("handles debug mode and plugin-required command preaction", async () => {
+    captureProcessTitleWrites();
     await runPreAction({
       parseArgv: ["status"],
       processArgv: ["node", "openclaw", "status", "--debug"],
