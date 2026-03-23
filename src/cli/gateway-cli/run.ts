@@ -139,6 +139,17 @@ function formatModeErrorList<T extends string>(modes: readonly T[]): string {
   return `${quoted.slice(0, -1).join(", ")}, or ${quoted[quoted.length - 1]}`;
 }
 
+function isRetryableSupervisedGatewayLockError(err: unknown): boolean {
+  if (!(err instanceof GatewayLockError) || typeof err.message !== "string") {
+    return false;
+  }
+
+  return (
+    err.message.includes("gateway already running") ||
+    err.message.includes("another gateway instance is already listening")
+  );
+}
+
 function resolveGatewayRunOptions(opts: GatewayRunOpts, command?: Command): GatewayRunOpts {
   const resolved: GatewayRunOpts = { ...opts };
 
@@ -440,11 +451,7 @@ async function runGatewayCommand(opts: GatewayRunOpts) {
         await startLoop();
         break;
       } catch (err) {
-        const isGatewayAlreadyRunning =
-          err instanceof GatewayLockError &&
-          typeof err.message === "string" &&
-          err.message.includes("gateway already running");
-        if (!supervisor || !isGatewayAlreadyRunning) {
+        if (!supervisor || !isRetryableSupervisedGatewayLockError(err)) {
           throw err;
         }
         gatewayLog.warn(

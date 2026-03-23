@@ -63,29 +63,6 @@ export function createProfileAvailability({
       remoteHandshakeTimeoutMs: state().resolved.remoteCdpHandshakeTimeoutMs,
     });
 
-  const isReachable = async (timeoutMs?: number) => {
-    if (capabilities.usesChromeMcp) {
-      // listChromeMcpTabs creates the session if needed — no separate ensureChromeMcpAvailable call required
-      await listChromeMcpTabs(profile.name, profile.userDataDir);
-      return true;
-    }
-    const { httpTimeoutMs, wsTimeoutMs } = resolveTimeouts(timeoutMs);
-    return await isChromeCdpReady(
-      profile.cdpUrl,
-      httpTimeoutMs,
-      wsTimeoutMs,
-      state().resolved.ssrfPolicy,
-    );
-  };
-
-  const isHttpReachable = async (timeoutMs?: number) => {
-    if (capabilities.usesChromeMcp) {
-      return await isReachable(timeoutMs);
-    }
-    const { httpTimeoutMs } = resolveTimeouts(timeoutMs);
-    return await isChromeReachable(profile.cdpUrl, httpTimeoutMs, state().resolved.ssrfPolicy);
-  };
-
   const attachRunning = (running: NonNullable<ProfileRuntimeState["running"]>) => {
     setProfileRunning(running);
     running.proc.on("exit", () => {
@@ -153,17 +130,27 @@ export function createProfileAvailability({
     );
   };
 
-  const waitForChromeMcpReadyAfterAttach = async (): Promise<void> => {
-    const deadlineMs = Date.now() + CHROME_MCP_ATTACH_READY_WINDOW_MS;
+  const waitForChromeMcpReadyAfterAttach = async (opts?: {
+    timeoutMs?: number;
+    throwOnTimeout?: boolean;
+  }): Promise<boolean> => {
+    // Short caller probe timeouts still need the attach-ready window for Chrome MCP.
+    // Several status and tab routes probe with 300-600ms checks immediately after the user
+    // approves attach; without this grace window they report "not running" or empty tabs.
+    const deadlineMs =
+      Date.now() + Math.max(opts?.timeoutMs ?? 0, CHROME_MCP_ATTACH_READY_WINDOW_MS);
     let lastError: unknown;
     while (Date.now() < deadlineMs) {
       try {
         await listChromeMcpTabs(profile.name, profile.userDataDir);
-        return;
+        return true;
       } catch (err) {
         lastError = err;
       }
       await new Promise((r) => setTimeout(r, CHROME_MCP_ATTACH_READY_POLL_MS));
+    }
+    if (!opts?.throwOnTimeout) {
+      return false;
     }
     const detail = lastError instanceof Error ? ` Last error: ${lastError.message}` : "";
     throw new BrowserProfileUnavailableError(
@@ -172,6 +159,26 @@ export function createProfileAvailability({
     );
   };
 
+  const isReachable = async (timeoutMs?: number) => {
+    if (capabilities.usesChromeMcp) {
+      return await waitForChromeMcpReadyAfterAttach({ timeoutMs });
+    }
+    const { httpTimeoutMs, wsTimeoutMs } = resolveTimeouts(timeoutMs);
+    return await isChromeCdpReady(
+      profile.cdpUrl,
+      httpTimeoutMs,
+      wsTimeoutMs,
+      state().resolved.ssrfPolicy,
+    );
+  };
+
+  const isHttpReachable = async (timeoutMs?: number) => {
+    if (capabilities.usesChromeMcp) {
+      return await isReachable(timeoutMs);
+    }
+    const { httpTimeoutMs } = resolveTimeouts(timeoutMs);
+    return await isChromeReachable(profile.cdpUrl, httpTimeoutMs, state().resolved.ssrfPolicy);
+  };
   const ensureBrowserAvailable = async (): Promise<void> => {
     await reconcileProfileRuntime();
     if (capabilities.usesChromeMcp) {
@@ -181,7 +188,7 @@ export function createProfileAvailability({
         );
       }
       await ensureChromeMcpAvailable(profile.name, profile.userDataDir);
-      await waitForChromeMcpReadyAfterAttach();
+      await waitForChromeMcpReadyAfterAttach({ throwOnTimeout: true });
       return;
     }
     const current = state();
