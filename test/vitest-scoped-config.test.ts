@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import channelsConfig from "../vitest.channels.config.ts";
 import { createExtensionsVitestConfig } from "../vitest.extensions.config.ts";
 import { createGatewayVitestConfig } from "../vitest.gateway.config.ts";
 import { createScopedVitestConfig, resolveVitestIsolation } from "../vitest.scoped-config.ts";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetModules();
+});
 
 describe("resolveVitestIsolation", () => {
   it("defaults shared scoped configs to non-isolated workers", () => {
@@ -42,7 +47,9 @@ describe("createScopedVitestConfig", () => {
 });
 
 describe("scoped vitest configs", () => {
-  const defaultExtensionsConfig = createExtensionsVitestConfig({});
+  const defaultExtensionsConfig = createExtensionsVitestConfig({
+    OPENCLAW_VITEST_INCLUDE_FILE: "",
+  });
   const defaultGatewayConfig = createGatewayVitestConfig();
 
   it("defaults channel tests to non-isolated mode", () => {
