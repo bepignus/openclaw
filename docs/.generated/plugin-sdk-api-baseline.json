@@ -55,7 +55,7 @@
           "exportName": "onDiagnosticEvent",
           "kind": "function",
           "source": {
-            "line": 223,
+            "line": 236,
             "path": "src/infra/diagnostic-events.ts"
           }
         },
