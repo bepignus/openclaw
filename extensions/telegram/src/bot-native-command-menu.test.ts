@@ -305,6 +305,7 @@ describe("bot-native-command-menu", () => {
       botIdentity: "bot-ratelimit",
     });
 
+    await vi.waitFor(() => expect(setMyCommands).toHaveBeenCalledTimes(1));
     // Advance past the 5-second retry_after delay.
     await vi.runAllTimersAsync();
     vi.useRealTimers();
