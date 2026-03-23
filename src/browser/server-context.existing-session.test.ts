@@ -175,15 +175,37 @@ describe("browser server-context existing-session profile", () => {
 
     vi.mocked(chromeMcp.listChromeMcpTabs)
       .mockRejectedValueOnce(new Error("attach prompt still pending"))
-      .mockRejectedValueOnce(new Error("tabs not ready yet"))
       .mockResolvedValueOnce([
         { targetId: "7", title: "", url: "https://example.com", type: "page" },
       ]);
 
     const promise = live.isReachable(300);
-    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(200);
     await expect(promise).resolves.toBe(true);
-    expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledTimes(3);
+    expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledTimes(2);
+  });
+
+  it("respects short probe timeouts when tabs never become available", async () => {
+    vi.useFakeTimers();
+    fs.mkdirSync("/tmp/brave-profile", { recursive: true });
+    const state = makeState();
+    const ctx = createBrowserRouteContext({ getState: () => state });
+    const live = ctx.forProfile("chrome-live");
+
+    vi.mocked(chromeMcp.listChromeMcpTabs)
+      .mockRejectedValueOnce(new Error("attach still pending"))
+      .mockRejectedValueOnce(new Error("attach still pending"));
+
+    const promise = live.isReachable(300);
+    let settled = false;
+    void promise.finally(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(400);
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    await expect(promise).resolves.toBe(false);
+    expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledTimes(2);
   });
 
   it("waits for tabs to become available when listing Chrome MCP profiles", async () => {
@@ -194,7 +216,6 @@ describe("browser server-context existing-session profile", () => {
 
     vi.mocked(chromeMcp.listChromeMcpTabs)
       .mockRejectedValueOnce(new Error("attach prompt still pending"))
-      .mockRejectedValueOnce(new Error("tabs not ready yet"))
       .mockResolvedValueOnce([
         { targetId: "7", title: "", url: "https://example.com", type: "page" },
       ])
@@ -203,7 +224,13 @@ describe("browser server-context existing-session profile", () => {
       ]);
 
     const promise = ctx.listProfiles();
+    let settled = false;
+    void promise.finally(() => {
+      settled = true;
+    });
     await vi.advanceTimersByTimeAsync(400);
+    await Promise.resolve();
+    expect(settled).toBe(true);
     await expect(promise).resolves.toEqual([
       expect.objectContaining({
         name: "chrome-live",
@@ -212,6 +239,27 @@ describe("browser server-context existing-session profile", () => {
         transport: "chrome-mcp",
       }),
     ]);
-    expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledTimes(4);
+    expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps profile listing probes bounded when attach never becomes ready", async () => {
+    vi.useFakeTimers();
+    fs.mkdirSync("/tmp/brave-profile", { recursive: true });
+    const state = makeState();
+    const ctx = createBrowserRouteContext({ getState: () => state });
+
+    vi.mocked(chromeMcp.listChromeMcpTabs).mockRejectedValue(new Error("attach still pending"));
+
+    const promise = ctx.listProfiles();
+    await vi.advanceTimersByTimeAsync(400);
+    await expect(promise).resolves.toEqual([
+      expect.objectContaining({
+        name: "chrome-live",
+        running: false,
+        tabCount: 0,
+        transport: "chrome-mcp",
+      }),
+    ]);
+    expect(chromeMcp.listChromeMcpTabs).toHaveBeenCalledTimes(2);
   });
 });

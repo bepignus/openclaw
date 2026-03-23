@@ -134,11 +134,13 @@ export function createProfileAvailability({
     timeoutMs?: number;
     throwOnTimeout?: boolean;
   }): Promise<boolean> => {
-    // Short caller probe timeouts still need the attach-ready window for Chrome MCP.
-    // Several status and tab routes probe with 300-600ms checks immediately after the user
-    // approves attach; without this grace window they report "not running" or empty tabs.
+    // Explicit attach flows should get the full attach-ready grace window. Probe paths
+    // such as status/profile listing must respect their caller-provided timeout budget.
     const deadlineMs =
-      Date.now() + Math.max(opts?.timeoutMs ?? 0, CHROME_MCP_ATTACH_READY_WINDOW_MS);
+      Date.now() +
+      (opts?.throwOnTimeout
+        ? Math.max(opts?.timeoutMs ?? 0, CHROME_MCP_ATTACH_READY_WINDOW_MS)
+        : (opts?.timeoutMs ?? CHROME_MCP_ATTACH_READY_WINDOW_MS));
     let lastError: unknown;
     while (Date.now() < deadlineMs) {
       try {

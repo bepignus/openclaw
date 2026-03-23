@@ -28,7 +28,14 @@ const discoverGatewayBeacons = vi.fn<(opts: unknown) => Promise<DiscoveredBeacon
   async () => [],
 );
 const gatewayStatusCommand = vi.fn<(opts: unknown) => Promise<void>>(async () => {});
-const inspectPortUsage = vi.fn(async (_port: number) => ({ status: "free" as const }));
+const inspectPortUsage = vi.fn<(port: number) => Promise<import("../infra/ports.js").PortUsage>>(
+  async (port: number) => ({
+    port,
+    status: "free",
+    listeners: [],
+    hints: [],
+  }),
+);
 const formatPortDiagnostics = vi.fn((_diagnostics: unknown) => [] as string[]);
 const runGatewayLoop = vi.fn(
   async (params: { start: () => Promise<{ close: () => Promise<void> }> }) => await params.start(),
@@ -330,6 +337,51 @@ describe("gateway-cli coverage", () => {
       expect(runGatewayLoop).toHaveBeenCalledTimes(2);
       expect(startGatewayServer).toHaveBeenCalledTimes(1);
       expect(runtimeErrors.join("\n")).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("exits after bounded supervised lock retries when the lock error persists", async () => {
+    resetRuntimeCapture();
+    vi.useFakeTimers();
+    inspectPortUsage.mockResolvedValue({
+      port: 18789,
+      status: "busy",
+      listeners: [],
+      hints: [],
+    });
+    formatPortDiagnostics.mockReturnValue(["port 18789 is already in use"]);
+    runGatewayLoop.mockRejectedValue(
+      new GatewayLockError("another gateway instance is already listening"),
+    );
+
+    try {
+      const commandPromise = withEnvOverride(
+        { LAUNCH_JOB_LABEL: "ai.openclaw.gateway" },
+        async () =>
+          await runGatewayCommand(["gateway", "--token", "test-token", "--allow-unconfigured"]),
+      );
+      const completion = commandPromise.then(
+        () => ({ ok: true as const }),
+        (error) => ({ ok: false as const, error }),
+      );
+      let settled = false;
+      void completion.finally(() => {
+        settled = true;
+      });
+
+      await vi.advanceTimersByTimeAsync(15_000);
+      await Promise.resolve();
+      expect(settled).toBe(true);
+      await expect(completion).resolves.toEqual({
+        ok: false,
+        error: expect.objectContaining({ message: "__exit__:1" }),
+      });
+
+      expect(runGatewayLoop).toHaveBeenCalledTimes(3);
+      expect(runtimeErrors.join("\n")).toContain("Gateway failed to start:");
+      expect(runtimeErrors.join("\n")).toContain("port 18789 is already in use");
     } finally {
       vi.useRealTimers();
     }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { OpenClawConfig } from "../config/types.js";
 import {
   hasControlCommand,
+  hasMentionBypassCommand,
   isControlCommandMessage,
   isOneShotThinkMessage,
 } from "./command-detection.js";
@@ -123,6 +124,17 @@ describe("hasControlCommand with one-shot think", () => {
         botUsername: "openclaw",
       }),
     ).toBe(false);
+  });
+});
+
+describe("hasMentionBypassCommand with one-shot think", () => {
+  it("keeps one-shot think eligible for mention bypass", () => {
+    expect(hasMentionBypassCommand("/think high write me a poem")).toBe(true);
+    expect(hasMentionBypassCommand("/t medium explain this")).toBe(true);
+  });
+
+  it("still rejects non-leading think text for mention bypass", () => {
+    expect(hasMentionBypassCommand("compare /think high vs /think low")).toBe(false);
   });
 });
 

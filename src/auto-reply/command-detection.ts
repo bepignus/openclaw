@@ -145,6 +145,23 @@ export function hasControlCommand(
 }
 
 /**
+ * Commands that may bypass mention gating on text-command surfaces.
+ *
+ * This intentionally includes one-shot think messages: they are not pure control
+ * commands, but they still begin with an explicit slash command and should keep
+ * the historical "authorized slash command may bypass requireMention" behavior.
+ */
+export function hasMentionBypassCommand(
+  text?: string,
+  cfg?: OpenClawConfig,
+  options?: CommandNormalizeOptions,
+): boolean {
+  return (
+    hasControlCommand(text, cfg, options) || parseOneShotThinkMessage(text, cfg, options) !== null
+  );
+}
+
+/**
  * Detect one-shot think messages: `/think <level> <body>`.
  * These should NOT be treated as control commands, they carry a message body
  * that needs AI processing, with the think level applied for that single message only.

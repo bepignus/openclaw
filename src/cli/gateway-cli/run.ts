@@ -84,6 +84,7 @@ const GATEWAY_RUN_BOOLEAN_KEYS = [
 ] as const;
 
 const SUPERVISED_GATEWAY_LOCK_RETRY_MS = 5000;
+const SUPERVISED_GATEWAY_LOCK_RETRY_LIMIT = 2;
 
 const GATEWAY_AUTH_MODES: readonly GatewayAuthMode[] = [
   "none",
@@ -446,6 +447,7 @@ async function runGatewayCommand(opts: GatewayRunOpts) {
 
   try {
     const supervisor = detectRespawnSupervisor(process.env);
+    let retryCount = 0;
     while (true) {
       try {
         await startLoop();
@@ -454,6 +456,10 @@ async function runGatewayCommand(opts: GatewayRunOpts) {
         if (!supervisor || !isRetryableSupervisedGatewayLockError(err)) {
           throw err;
         }
+        if (retryCount >= SUPERVISED_GATEWAY_LOCK_RETRY_LIMIT) {
+          throw err;
+        }
+        retryCount += 1;
         gatewayLog.warn(
           `gateway already running under ${supervisor}; waiting ${SUPERVISED_GATEWAY_LOCK_RETRY_MS}ms before retrying startup`,
         );
