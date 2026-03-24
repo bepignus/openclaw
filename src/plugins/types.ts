@@ -1731,6 +1731,18 @@ export type PluginHookBeforeToolCallResult = {
   params?: Record<string, unknown>;
   block?: boolean;
   blockReason?: string;
+  requireApproval?: {
+    id: string;
+    title: string;
+    description: string;
+    severity?: "info" | "warning" | "critical";
+    timeoutMs?: number;
+    timeoutBehavior?: "allow" | "deny";
+    /** Set automatically by the hook runner — plugins should not set this. */
+    pluginId?: string;
+    /** Callback invoked after the user resolves the approval dialog. */
+    onResolution?: (decision: string) => Promise<void> | void;
+  };
 };
 
 // after_tool_call hook

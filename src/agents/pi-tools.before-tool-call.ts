@@ -37,6 +37,19 @@ function buildAdjustedParamsKey(params: { runId?: string; toolCallId: string }):
   return params.toolCallId;
 }
 
+function mergeParamsWithApprovalOverrides(
+  originalParams: unknown,
+  approvalParams?: unknown,
+): unknown {
+  if (approvalParams && isPlainObject(approvalParams)) {
+    if (isPlainObject(originalParams)) {
+      return { ...originalParams, ...approvalParams };
+    }
+    return approvalParams;
+  }
+  return originalParams;
+}
+
 function shouldEmitLoopWarning(state: SessionState, warningKey: string, count: number): boolean {
   if (!state.toolLoopWarningBuckets) {
     state.toolLoopWarningBuckets = new Map();
@@ -91,6 +104,7 @@ export async function runBeforeToolCallHook(args: {
   params: unknown;
   toolCallId?: string;
   ctx?: HookContext;
+  signal?: AbortSignal;
 }): Promise<HookOutcome> {
   const toolName = normalizeToolName(args.toolName || "tool");
   const params = args.params;
@@ -154,18 +168,18 @@ export async function runBeforeToolCallHook(args: {
     const normalizedParams = isPlainObject(params) ? params : {};
     const toolContext = {
       toolName,
-      ...(args.ctx?.agentId ? { agentId: args.ctx.agentId } : {}),
-      ...(args.ctx?.sessionKey ? { sessionKey: args.ctx.sessionKey } : {}),
-      ...(args.ctx?.sessionId ? { sessionId: args.ctx.sessionId } : {}),
-      ...(args.ctx?.runId ? { runId: args.ctx.runId } : {}),
-      ...(args.toolCallId ? { toolCallId: args.toolCallId } : {}),
+      ...(args.ctx?.agentId && { agentId: args.ctx.agentId }),
+      ...(args.ctx?.sessionKey && { sessionKey: args.ctx.sessionKey }),
+      ...(args.ctx?.sessionId && { sessionId: args.ctx.sessionId }),
+      ...(args.ctx?.runId && { runId: args.ctx.runId }),
+      ...(args.toolCallId && { toolCallId: args.toolCallId }),
     };
     const hookResult = await hookRunner.runBeforeToolCall(
       {
         toolName,
         params: normalizedParams,
-        ...(args.ctx?.runId ? { runId: args.ctx.runId } : {}),
-        ...(args.toolCallId ? { toolCallId: args.toolCallId } : {}),
+        ...(args.ctx?.runId && { runId: args.ctx.runId }),
+        ...(args.toolCallId && { toolCallId: args.toolCallId }),
       },
       toolContext,
     );
@@ -177,11 +191,105 @@ export async function runBeforeToolCallHook(args: {
       };
     }
 
-    if (hookResult?.params && isPlainObject(hookResult.params)) {
-      if (isPlainObject(params)) {
-        return { blocked: false, params: { ...params, ...hookResult.params } };
+    if (hookResult?.requireApproval) {
+      const approval = hookResult.requireApproval;
+      try {
+        const { callGatewayTool } = await import("./tools/gateway.js");
+        const requestResult = await callGatewayTool<{
+          id?: string;
+          status?: string;
+          decision?: string | null;
+        }>(
+          "plugin.approval.request",
+          // Buffer beyond the approval timeout so the gateway can clean up
+          // and respond before the client-side RPC timeout fires.
+          { timeoutMs: (approval.timeoutMs ?? 120_000) + 10_000 },
+          {
+            id: approval.id,
+            pluginId: approval.pluginId,
+            title: approval.title,
+            description: approval.description,
+            severity: approval.severity,
+            toolName,
+            toolCallId: args.toolCallId,
+            agentId: args.ctx?.agentId,
+            sessionKey: args.ctx?.sessionKey,
+            timeoutMs: approval.timeoutMs ?? 120_000,
+            twoPhase: true,
+          },
+          { expectFinal: false },
+        );
+        const id = requestResult?.id;
+        if (!id) {
+          return {
+            blocked: true,
+            reason: approval.description || "Plugin approval request failed",
+          };
+        }
+        // Wait for the decision, but abort early if the agent run is cancelled
+        // so the user isn't blocked for the full approval timeout.
+        const waitPromise = callGatewayTool<{
+          id?: string;
+          decision?: string | null;
+        }>(
+          "plugin.approval.waitDecision",
+          // Buffer beyond the approval timeout so the gateway can clean up
+          // and respond before the client-side RPC timeout fires.
+          { timeoutMs: (approval.timeoutMs ?? 120_000) + 10_000 },
+          { id },
+        );
+        let waitResult: { id?: string; decision?: string | null } | undefined;
+        if (args.signal) {
+          const abortPromise = new Promise<never>((_, reject) => {
+            if (args.signal!.aborted) {
+              reject(args.signal!.reason);
+              return;
+            }
+            args.signal!.addEventListener("abort", () => reject(args.signal!.reason), {
+              once: true,
+            });
+          });
+          waitResult = await Promise.race([waitPromise, abortPromise]);
+        } else {
+          waitResult = await waitPromise;
+        }
+        const decision = waitResult?.decision;
+        if (typeof approval.onResolution === "function") {
+          try {
+            await approval.onResolution(decision ?? "timeout");
+          } catch (err) {
+            log.warn(`plugin onResolution callback failed: ${String(err)}`);
+          }
+        }
+        if (decision === "allow-once" || decision === "allow-always") {
+          return {
+            blocked: false,
+            params: mergeParamsWithApprovalOverrides(params, hookResult.params),
+          };
+        }
+        if (decision === "deny") {
+          return { blocked: true, reason: "Denied by user" };
+        }
+        const timeoutBehavior = approval.timeoutBehavior ?? "deny";
+        if (timeoutBehavior === "allow") {
+          return { blocked: false, params };
+        }
+        return { blocked: true, reason: "Approval timed out" };
+      } catch (err) {
+        // Gateway error (unknown method / older gateway) — fall back to soft block
+        log.warn(`plugin approval gateway request failed, falling back to block: ${String(err)}`);
+        return {
+          blocked: true,
+          reason: approval.description || "Plugin approval required (gateway unavailable)",
+        };
       }
-      return { blocked: false, params: hookResult.params };
+    }
+
+    if (hookResult?.params) {
+      return {
+        blocked: false,
+        params: mergeParamsWithApprovalOverrides(params, hookResult.params),
+      };
     }
   } catch (err) {
     const toolCallId = args.toolCallId ? ` toolCallId=${args.toolCallId}` : "";
@@ -208,6 +316,7 @@ export function wrapToolWithBeforeToolCallHook(
         params,
         toolCallId,
         ctx,
+        signal,
       });
       if (outcome.blocked) {
         throw new Error(outcome.reason);
@@ -269,5 +378,6 @@ export const __testing = {
   buildAdjustedParamsKey,
   adjustedParamsByToolCallId,
   runBeforeToolCallHook,
+  mergeParamsWithApprovalOverrides,
   isPlainObject,
 };

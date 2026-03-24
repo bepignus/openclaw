@@ -270,7 +270,11 @@ export function createHookRunner(registry: PluginRegistry, options: HookRunnerOp
     hookName: K,
     event: Parameters<NonNullable<PluginHookRegistration<K>["handler"]>>[0],
     ctx: Parameters<NonNullable<PluginHookRegistration<K>["handler"]>>[1],
-    mergeResults?: (accumulated: TResult | undefined, next: TResult) => TResult,
+    mergeResults?: (
+      accumulated: TResult | undefined,
+      next: TResult,
+      registration: PluginHookRegistration<K>,
+    ) => TResult,
   ): Promise<TResult | undefined> {
     const hooks = getHooksForName(registry, hookName);
     if (hooks.length === 0) {
@@ -288,8 +292,8 @@ export function createHookRunner(registry: PluginRegistry, options: HookRunnerOp
         )(event, ctx);
 
         if (handlerResult !== undefined && handlerResult !== null) {
-          if (mergeResults && result !== undefined) {
-            result = mergeResults(result, handlerResult);
+          if (mergeResults) {
+            result = mergeResults(result, handlerResult, hook);
           } else {
             result = handlerResult;
           }
@@ -639,10 +643,13 @@ export function createHookRunner(registry: PluginRegistry, options: HookRunnerOp
       "before_tool_call",
       event,
       ctx,
-      (acc, next) => ({
+      (acc, next, reg) => ({
         params: next.params ?? acc?.params,
         block: next.block ?? acc?.block,
         blockReason: next.blockReason ?? acc?.blockReason,
+        requireApproval:
+          acc?.requireApproval ??
+          (next.requireApproval ? { ...next.requireApproval, pluginId: reg.pluginId } : undefined),
       }),
     );
   }
