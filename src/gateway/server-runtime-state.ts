@@ -6,7 +6,9 @@ import type { CliDeps } from "../cli/deps.js";
 import type { createSubsystemLogger } from "../logging/subsystem.js";
 import type { PluginRegistry } from "../plugins/registry.js";
 import {
+  pinActivePluginChannelRegistry,
   pinActivePluginHttpRouteRegistry,
+  releasePinnedPluginChannelRegistry,
   releasePinnedPluginHttpRouteRegistry,
   resolveActivePluginHttpRouteRegistry,
 } from "../plugins/runtime.js";
@@ -99,6 +101,7 @@ export async function createGatewayRuntimeState(params: {
   toolEventRecipients: ReturnType<typeof createToolEventRecipientRegistry>;
 }> {
   pinActivePluginHttpRouteRegistry(params.pluginRegistry);
+  pinActivePluginChannelRegistry(params.pluginRegistry);
   try {
     let canvasHost: CanvasHostHandler | null = null;
     if (params.canvasHostEnabled) {
@@ -230,7 +233,15 @@ export async function createGatewayRuntimeState(params: {
 
     return {
       canvasHost,
-      releasePluginRouteRegistry: () => releasePinnedPluginHttpRouteRegistry(params.pluginRegistry),
+      releasePluginRouteRegistry: () => {
+        // Releases both pinned HTTP-route and channel registries set at startup.
+        releasePinnedPluginHttpRouteRegistry(params.pluginRegistry);
+        // Release unconditionally (no registry arg): the channel pin may have
+        // been re-pinned to a deferred-reload registry that differs from the
+        // original params.pluginRegistry, so an identity-guarded release would
+        // be a no-op and leak the pin across in-process restarts.
+        releasePinnedPluginChannelRegistry();
+      },
       httpServer,
       httpServers,
       httpBindHosts,
@@ -251,6 +262,7 @@ export async function createGatewayRuntimeState(params: {
     };
   } catch (err) {
     releasePinnedPluginHttpRouteRegistry(params.pluginRegistry);
+    releasePinnedPluginChannelRegistry();
     throw err;
   }
 }
