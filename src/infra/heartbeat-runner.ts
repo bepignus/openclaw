@@ -718,9 +718,13 @@ export async function runHeartbeatOnce(opts: {
     // We invert the check: instead of enumerating every event-driven reason,
     // we treat everything as event-driven UNLESS it's a known periodic reason.
     // This is safer — new event sources get drain by default.
+    //
+    // Edge case: an interval/retry heartbeat may discover queued exec or cron
+    // events (tagged by contextKey) that arrived between heartbeat cycles.
+    // The prompt already references those events, so we must drain them too.
     const reasonKind = resolveHeartbeatReasonKind(opts.reason);
     const isPeriodicHeartbeat = reasonKind === "interval" || reasonKind === "retry";
-    const isEventDriven = !isPeriodicHeartbeat;
+    const isEventDriven = !isPeriodicHeartbeat || hasExecCompletion || hasCronEvents;
     const replyOpts = heartbeatModelOverride
       ? {
           isHeartbeat: true,
