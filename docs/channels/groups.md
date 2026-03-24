@@ -23,8 +23,8 @@ Translation: allowlisted senders can trigger OpenClaw by mentioning it.
 
 > TL;DR
 >
-> - **DM access** is controlled by `*.allowFrom`.
-> - **Group access** is controlled by `*.groupPolicy` + allowlists (`*.groups`, `*.groupAllowFrom`).
+> - **DM access** is controlled by `*.allowFrom` (root or account-level).
+> - **Group access** is controlled by `*.groupPolicy` + allowlists (`*.groups`, `*.groupAllowFrom`), including account-level `groupAllowFrom`/`allowFrom`.
 > - **Reply triggering** is controlled by mention gating (`requireMention`, `/activation`).
 
 Quick flow (what happens to a group message):
@@ -40,12 +40,12 @@ otherwise -> reply
 
 If you want...
 
-| Goal                                         | What to set                                                |
-| -------------------------------------------- | ---------------------------------------------------------- |
-| Allow all groups but only reply on @mentions | `groups: { "*": { requireMention: true } }`                |
-| Disable all group replies                    | `groupPolicy: "disabled"`                                  |
-| Only specific groups                         | `groups: { "<group-id>": { ... } }` (no `"*"` key)         |
-| Only you can trigger in groups               | `groupPolicy: "allowlist"`, `groupAllowFrom: ["+1555..."]` |
+| Goal                                         | What to set                                                                        |
+| -------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Allow all groups but only reply on @mentions | `groups: { "*": { requireMention: true } }`                                        |
+| Disable all group replies                    | `groupPolicy: "disabled"`                                                          |
+| Only specific groups                         | `groups: { "<group-id>": { ... } }` (no `"*"` key)                                 |
+| Only you can trigger in groups               | `groupPolicy: "allowlist"`, `groupAllowFrom: ["+1555..."]` (root or account-level) |
 
 ## Session keys
 
@@ -127,7 +127,7 @@ Related:
 
 ## Group policy
 
-Control how group/room messages are handled per channel:
+Control how group/room messages are handled per channel (root or account-level):
 
 ```json5
 {
@@ -373,6 +373,45 @@ The agent system prompt includes a group intro on the first turn of a new group 
 - Prefer `chat_id:<id>` when routing or allowlisting.
 - List chats: `imsg chats --limit 20`.
 - Group replies always go back to the same `chat_id`.
+
+## WhatsApp system prompts for groups
+
+WhatsApp supports per-account and per-group system prompts. For group messages, the final prompt delivered to the agent is the account prompt and group prompt joined with a blank line (either part is omitted if not set).
+
+Resolution hierarchy:
+
+1. **Account system prompt** (`channels.whatsapp.systemPrompt` or `accounts.<id>.systemPrompt`): the root value applies to all accounts; an account-level value overrides it for that account.
+2. **Group system prompt** (`groups["<groupId>"].systemPrompt` or `groups["*"].systemPrompt`): the specific group entry is used if it defines a `systemPrompt`; falls back to `groups["*"].systemPrompt` for groups with no specific entry. Account `groups` fully overrides root `groups` (same override semantics as Telegram). This means root `groups["*"]` applies automatically when an account defines no `groups` of its own, but is replaced entirely once an account defines any `groups` entry.
+
+Example:
+
+```json5
+{
+  channels: {
+    whatsapp: {
+      systemPrompt: "Respond in English only.",
+      groups: {
+        // Applies to all accounts that do not define their own groups map.
+        "*": { systemPrompt: "Default prompt for all groups." },
+      },
+      accounts: {
+        work: {
+          systemPrompt: "You are a work assistant.",
+          groups: {
+            // This account defines its own groups, so root groups are fully
+            // replaced. To keep a wildcard, define "*" explicitly here too.
+            "120363406415684625@g.us": {
+              requireMention: false,
+              systemPrompt: "Focus on project management.",
+            },
+            "*": { systemPrompt: "Default prompt for work groups." },
+          },
+        },
+      },
+    },
+  },
+}
+```
 
 ## WhatsApp specifics
 
