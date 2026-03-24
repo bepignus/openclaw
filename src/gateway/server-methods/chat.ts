@@ -1114,7 +1114,8 @@ export const chatHandlers: GatewayRequestHandlers = {
           }
           // Handle both number and string timestamps
           const tsNum = typeof ts === "number" ? ts : new Date(ts).getTime();
-          return !isNaN(tsNum) && tsNum <= beforeTs;
+          // Use strictly less-than to avoid including cursor message (prevents duplicates)
+          return !isNaN(tsNum) && tsNum < beforeTs;
         });
       }
     }
