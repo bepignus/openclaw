@@ -21,6 +21,7 @@ export function normalizeCompatibilityConfigValues(cfg: OpenClawConfig): {
   const changes: string[] = [];
   const NANO_BANANA_SKILL_KEY = "nano-banana-pro";
   const NANO_BANANA_MODEL = "google/gemini-3-pro-image-preview";
+  const GOOGLE_PROVIDER_BASE_URL = "https://generativelanguage.googleapis.com";
   let next: OpenClawConfig = cfg;
 
   const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -577,17 +578,27 @@ export function normalizeCompatibilityConfigValues(cfg: OpenClawConfig): {
       isRecord(rawProviders.google) ? { ...rawProviders.google } : {}
     ) as ModelProviderEntry;
     const hasGoogleApiKey = rawGoogle.apiKey !== undefined;
+    let googleChanged = false;
     if (!hasGoogleApiKey && legacyApiKey) {
       rawGoogle.apiKey = legacyApiKey;
+      googleChanged = true;
+      changes.push(
+        `Moved skills.entries.${NANO_BANANA_SKILL_KEY}.${legacyEnvApiKey ? "env.GEMINI_API_KEY" : "apiKey"} → models.providers.google.apiKey.`,
+      );
+    }
+    if (googleChanged) {
+      if (typeof rawGoogle.baseUrl !== "string" || rawGoogle.baseUrl.trim().length === 0) {
+        rawGoogle.baseUrl = GOOGLE_PROVIDER_BASE_URL;
+      }
+      if (!Array.isArray(rawGoogle.models)) {
+        rawGoogle.models = [];
+      }
       rawProviders.google = rawGoogle;
       rawModels.providers = rawProviders as NonNullable<OpenClawConfig["models"]>["providers"];
       next = {
         ...next,
         models: rawModels as OpenClawConfig["models"],
       };
-      changes.push(
-        `Moved skills.entries.${NANO_BANANA_SKILL_KEY}.${legacyEnvApiKey ? "env.GEMINI_API_KEY" : "apiKey"} → models.providers.google.apiKey.`,
-      );
     }
 
     const entries = { ...rawEntries };
