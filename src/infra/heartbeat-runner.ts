@@ -709,14 +709,25 @@ export async function runHeartbeatOnce(opts: {
     const suppressToolErrorWarnings = heartbeat?.suppressToolErrorWarnings === true;
     const bootstrapContextMode: "lightweight" | undefined =
       heartbeat?.lightContext === true ? "lightweight" : undefined;
+    // Event-driven heartbeats (exec completion, cron) must drain system events
+    // so the agent can see the results referenced by their prompt.  Periodic
+    // heartbeats skip the drain to avoid silently consuming events that won't
+    // be persisted to the session transcript.
+    const isEventDriven = hasExecCompletion || hasCronEvents;
     const replyOpts = heartbeatModelOverride
       ? {
           isHeartbeat: true,
+          isEventDrivenHeartbeat: isEventDriven,
           heartbeatModelOverride,
           suppressToolErrorWarnings,
           bootstrapContextMode,
         }
-      : { isHeartbeat: true, suppressToolErrorWarnings, bootstrapContextMode };
+      : {
+          isHeartbeat: true,
+          isEventDrivenHeartbeat: isEventDriven,
+          suppressToolErrorWarnings,
+          bootstrapContextMode,
+        };
     const replyResult = await getReplyFromConfig(ctx, replyOpts, cfg);
     const replyPayload = resolveHeartbeatReplyPayload(replyResult);
     const includeReasoning = heartbeat?.includeReasoning === true;
