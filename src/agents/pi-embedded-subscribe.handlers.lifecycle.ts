@@ -39,19 +39,70 @@ export async function handleAgentEnd(ctx: EmbeddedPiSubscribeContext) {
   const lastAssistant = ctx.state.lastAssistant;
   const isError = isAssistantMessage(lastAssistant) && lastAssistant.stopReason === "error";
 
-  if (isError && lastAssistant) {
-    const friendlyError = formatAssistantErrorText(lastAssistant, {
-      cfg: ctx.params.config,
-      sessionKey: ctx.params.sessionKey,
-      provider: lastAssistant.provider,
-      model: lastAssistant.model,
+  // Pre-compute error details synchronously so they are ready for the hook
+  // call that runs after compaction is resolved.
+  const errorDetails =
+    isError && lastAssistant
+      ? {
+          rawError: lastAssistant.errorMessage?.trim(),
+          failoverReason: classifyFailoverReason(lastAssistant.errorMessage?.trim() ?? ""),
+          errorText: (
+            formatAssistantErrorText(lastAssistant, {
+              cfg: ctx.params.config,
+              sessionKey: ctx.params.sessionKey,
+              provider: lastAssistant.provider,
+              model: lastAssistant.model,
+            }) ||
+            lastAssistant.errorMessage ||
+            "LLM request failed."
+          ).trim(),
+        }
+      : null;
+
+  if (!isError) {
+    ctx.log.debug(`embedded run agent end: runId=${ctx.params.runId} isError=${isError}`);
+    emitAgentEvent({
+      runId: ctx.params.runId,
+      stream: "lifecycle",
+      data: {
+        phase: "end",
+        endedAt: Date.now(),
+      },
     });
-    const rawError = lastAssistant.errorMessage?.trim();
-    const failoverReason = classifyFailoverReason(rawError ?? "");
-    let errorText = (friendlyError || lastAssistant.errorMessage || "LLM request failed.").trim();
+    void ctx.params.onAgentEvent?.({
+      stream: "lifecycle",
+      data: { phase: "end" },
+    });
+  }
+
+  ctx.flushBlockReplyBuffer();
+  const pendingToolMediaReply = consumePendingToolMediaReply(ctx.state);
+  if (pendingToolMediaReply && hasAssistantVisibleReply(pendingToolMediaReply)) {
+    ctx.emitBlockReply(pendingToolMediaReply);
+  }
+  // Flush the reply pipeline so the response reaches the channel before
+  // compaction wait blocks the run.  This mirrors the pattern used by
+  // handleToolExecutionStart and ensures delivery is not held hostage to
+  // long-running compaction (#35074).
+  void ctx.params.onBlockReplyFlush?.();
+
+  ctx.state.blockState.thinking = false;
+  ctx.state.blockState.final = false;
+  ctx.state.blockState.inlineCode = createInlineCodeState();
+
+  if (ctx.state.pendingCompactionRetry > 0) {
+    ctx.resolveCompactionRetry();
+  } else {
+    ctx.maybeResolveCompactionWait();
+  }
+
+  // Run the agent_error hook and broadcast the error lifecycle event AFTER
+  // compaction is resolved so that slow or hung hooks cannot delay
+  // resolveCompactionRetry / maybeResolveCompactionWait.
+  if (isError && lastAssistant && errorDetails) {
+    let { errorText, rawError, failoverReason } = errorDetails;
 
     // Allow plugins to replace the error text before it is broadcast.
-    // This lets plugins swap raw provider errors for localised friendly messages.
     const hookRunner = ctx.hookRunner ?? getGlobalHookRunner();
     if (hookRunner?.hasHooks("agent_error")) {
       try {
@@ -103,40 +154,5 @@ export async function handleAgentEnd(ctx: EmbeddedPiSubscribeContext) {
         error: safeErrorText,
       },
     });
-  } else {
-    ctx.log.debug(`embedded run agent end: runId=${ctx.params.runId} isError=${isError}`);
-    emitAgentEvent({
-      runId: ctx.params.runId,
-      stream: "lifecycle",
-      data: {
-        phase: "end",
-        endedAt: Date.now(),
-      },
-    });
-    void ctx.params.onAgentEvent?.({
-      stream: "lifecycle",
-      data: { phase: "end" },
-    });
-  }
-
-  ctx.flushBlockReplyBuffer();
-  const pendingToolMediaReply = consumePendingToolMediaReply(ctx.state);
-  if (pendingToolMediaReply && hasAssistantVisibleReply(pendingToolMediaReply)) {
-    ctx.emitBlockReply(pendingToolMediaReply);
-  }
-  // Flush the reply pipeline so the response reaches the channel before
-  // compaction wait blocks the run.  This mirrors the pattern used by
-  // handleToolExecutionStart and ensures delivery is not held hostage to
-  // long-running compaction (#35074).
-  void ctx.params.onBlockReplyFlush?.();
-
-  ctx.state.blockState.thinking = false;
-  ctx.state.blockState.final = false;
-  ctx.state.blockState.inlineCode = createInlineCodeState();
-
-  if (ctx.state.pendingCompactionRetry > 0) {
-    ctx.resolveCompactionRetry();
-  } else {
-    ctx.maybeResolveCompactionWait();
   }
 }
