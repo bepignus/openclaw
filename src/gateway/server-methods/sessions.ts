@@ -18,6 +18,7 @@ import {
   type SessionEntry,
   updateSessionStore,
 } from "../../config/sessions.js";
+import { triggerInternalHook, type SessionPatchHookEvent } from "../../hooks/internal-hooks.js";
 import {
   normalizeAgentId,
   parseAgentSessionKey,
@@ -892,6 +893,21 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       respond(false, undefined, applied.error);
       return;
     }
+
+    const hookEvent: SessionPatchHookEvent = {
+      type: "session",
+      action: "patch",
+      sessionKey: target.canonicalKey ?? key,
+      context: {
+        sessionEntry: { ...applied.entry },
+        patch: { ...p },
+        cfg,
+      },
+      timestamp: new Date(),
+      messages: [],
+    };
+    void triggerInternalHook(hookEvent);
+
     const parsed = parseAgentSessionKey(target.canonicalKey ?? key);
     const agentId = normalizeAgentId(parsed?.agentId ?? resolveDefaultAgentId(cfg));
     const resolved = resolveSessionModelRef(cfg, applied.entry, agentId);
