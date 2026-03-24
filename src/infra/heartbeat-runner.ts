@@ -709,11 +709,11 @@ export async function runHeartbeatOnce(opts: {
     const suppressToolErrorWarnings = heartbeat?.suppressToolErrorWarnings === true;
     const bootstrapContextMode: "lightweight" | undefined =
       heartbeat?.lightContext === true ? "lightweight" : undefined;
-    // Event-driven heartbeats (exec completion, cron) must drain system events
-    // so the agent can see the results referenced by their prompt.  Periodic
-    // heartbeats skip the drain to avoid silently consuming events that won't
-    // be persisted to the session transcript.
-    const isEventDriven = hasExecCompletion || hasCronEvents;
+    // Event-driven heartbeats (exec completion, cron, hook/wake) must drain
+    // system events so the agent can see the results referenced by their
+    // prompt.  Periodic heartbeats skip the drain to avoid silently consuming
+    // events that won't be persisted to the session transcript.
+    const isEventDriven = hasExecCompletion || hasCronEvents || preflight.isWakeReason;
     const replyOpts = heartbeatModelOverride
       ? {
           isHeartbeat: true,
