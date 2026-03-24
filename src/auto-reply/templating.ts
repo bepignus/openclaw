@@ -1,4 +1,5 @@
 import type { ChannelId } from "../channels/plugins/types.js";
+import type { ReplyToMode } from "../config/types.base.js";
 import type {
   MediaUnderstandingDecision,
   MediaUnderstandingOutput,
@@ -137,6 +138,8 @@ export type MsgContext = {
   GatewayClientScopes?: string[];
   /** Thread identifier (Telegram topic id or Matrix thread event id). */
   MessageThreadId?: string | number;
+  /** Pre-resolved replyToMode including per-channel overrides. */
+  ReplyToMode?: ReplyToMode;
   /** Telegram forum supergroup marker. */
   IsForum?: boolean;
   /**
