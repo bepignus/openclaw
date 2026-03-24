@@ -49451,6 +49451,20 @@
       "hasChildren": false
     },
     {
+      "path": "plugins.entries.google.config.webSearch.baseUrl",
+      "kind": "plugin",
+      "type": "string",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [
+        "advanced"
+      ],
+      "label": "Gemini Search Base URL",
+      "help": "Base URL override for Gemini web search (default: \"https://generativelanguage.googleapis.com/v1beta\"). Useful for compatible proxies.",
+      "hasChildren": false
+    },
+    {
       "path": "plugins.entries.google.config.webSearch.model",
       "kind": "plugin",
       "type": "string",
@@ -57817,6 +57831,20 @@
       ],
       "label": "Grok Search API Key",
       "help": "xAI API key for Grok web search (fallback: XAI_API_KEY env var).",
+      "hasChildren": false
+    },
+    {
+      "path": "plugins.entries.xai.config.webSearch.baseUrl",
+      "kind": "plugin",
+      "type": "string",
+      "required": false,
+      "deprecated": false,
+      "sensitive": false,
+      "tags": [
+        "advanced"
+      ],
+      "label": "Grok Search Base URL",
+      "help": "Base URL override for Grok web search (default: \"https://api.x.ai/v1\"). Useful for compatible proxies.",
       "hasChildren": false
     },
     {
