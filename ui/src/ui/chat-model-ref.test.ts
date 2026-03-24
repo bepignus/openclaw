@@ -29,6 +29,15 @@ describe("chat-model-ref helpers", () => {
     });
   });
 
+  it("prepends provider for catalog models whose IDs contain a slash", () => {
+    expect(
+      buildChatModelOption({ id: "Qwen/Qwen3-32B", name: "Qwen3 32B", provider: "chutes" }),
+    ).toEqual({
+      value: "chutes/Qwen/Qwen3-32B",
+      label: "Qwen/Qwen3-32B · chutes",
+    });
+  });
+
   it("normalizes raw overrides when the catalog match is unique", () => {
     expect(normalizeChatModelOverrideValue(createChatModelOverride("gpt-5-mini"), catalog)).toBe(
       "openai/gpt-5-mini",
@@ -52,6 +61,12 @@ describe("chat-model-ref helpers", () => {
   it("resolves server session data to qualified option values", () => {
     expect(resolveServerChatModelValue("gpt-5-mini", "openai")).toBe("openai/gpt-5-mini");
     expect(resolveServerChatModelValue("alias-only", null)).toBe("alias-only");
+  });
+
+  it("keeps already-qualified model refs even when provider differs", () => {
+    expect(resolveServerChatModelValue("vllm/gpt-5-mini", "anthropic")).toBe(
+      "vllm/gpt-5-mini",
+    );
   });
 
   it("reports the override resolution source for unique catalog matches", () => {

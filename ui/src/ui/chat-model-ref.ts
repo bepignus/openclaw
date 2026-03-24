@@ -25,6 +25,9 @@ export function buildQualifiedChatModelValue(model: string, provider?: string | 
   if (!trimmedModel) {
     return "";
   }
+  if (trimmedModel.includes("/")) {
+    return trimmedModel;
+  }
   const trimmedProvider = provider?.trim();
   return trimmedProvider ? `${trimmedProvider}/${trimmedModel}` : trimmedModel;
 }
@@ -142,8 +145,13 @@ export function formatChatModelDisplay(value: string): string {
 
 export function buildChatModelOption(entry: ModelCatalogEntry): { value: string; label: string } {
   const provider = entry.provider?.trim();
+  // For catalog entries whose ID already contains '/' (e.g. "Qwen/Qwen3-32B"
+  // from the chutes provider), always prepend the provider so the value becomes
+  // "chutes/Qwen/Qwen3-32B" and routes to the correct provider.
+  const value =
+    provider && entry.id.includes("/") ? `${provider}/${entry.id}` : buildQualifiedChatModelValue(entry.id, provider);
   return {
-    value: buildQualifiedChatModelValue(entry.id, provider),
+    value,
     label: provider ? `${entry.id} · ${provider}` : entry.id,
   };
 }
