@@ -380,6 +380,9 @@ export async function discoverLmstudioModels(
         cost: base.cost,
         contextWindow: base.contextWindow,
         maxTokens: base.maxTokens,
+        compat: {
+          supportsUsageInStreaming: true,
+        },
       };
     })
     .filter((entry): entry is ModelDefinitionConfig => entry !== null);

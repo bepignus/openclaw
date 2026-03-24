@@ -182,7 +182,7 @@ function mergeDiscoveredModels(params: {
  */
 function mapFetchedLmstudioModelsToCatalog(models: LmstudioModelWire[]): ModelDefinitionConfig[] {
   return models
-    .map((entry) => {
+    .map((entry): ModelDefinitionConfig | null => {
       const base = mapLmstudioWireEntry(entry);
       if (!base) {
         return null;
@@ -195,6 +195,9 @@ function mapFetchedLmstudioModelsToCatalog(models: LmstudioModelWire[]): ModelDe
         cost: base.cost,
         contextWindow: base.contextWindow,
         maxTokens: base.maxTokens,
+        compat: {
+          supportsUsageInStreaming: true,
+        },
       };
     })
     .filter((entry): entry is ModelDefinitionConfig => entry !== null);
