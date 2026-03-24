@@ -135,7 +135,12 @@ async function loadFreshSubagentAnnounceFlowForTest() {
     return {
       ...actual,
       countActiveDescendantRuns: () => 0,
-      countPendingDescendantRuns: () => pendingDescendantRuns,
+      countPendingDescendantRuns: () => {
+        if (registryCheckShouldThrow) {
+          throw new Error("registry unavailable");
+        }
+        return pendingDescendantRuns;
+      },
       listSubagentRunsForRequester: () => [],
       isSubagentSessionRunActive: () => subagentSessionRunActive,
       shouldIgnorePostCompletionAnnounceForSession: () => shouldIgnorePostCompletion,
