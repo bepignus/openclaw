@@ -542,9 +542,10 @@ async function runWebFetch(params: WebFetchRuntimeParams): Promise<Record<string
   let finalUrl = params.url;
 
   // Build SSRF policy from config
-  const policy = params.ssrfPolicy?.allowRfc2544BenchmarkRange === true
-    ? { allowRfc2544BenchmarkRange: true }
-    : undefined;
+  const policy =
+    params.ssrfPolicy?.allowRfc2544BenchmarkRange === true
+      ? { allowRfc2544BenchmarkRange: true }
+      : undefined;
 
   try {
     const result = await fetchWithWebToolsNetworkGuard({
