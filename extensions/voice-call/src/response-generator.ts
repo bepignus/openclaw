@@ -28,6 +28,7 @@ export type VoiceResponseParams = {
 export type VoiceResponseResult = {
   text: string | null;
   error?: string;
+  endCall?: boolean;
 };
 
 type VoiceResponsePayload = {
@@ -186,7 +187,7 @@ export async function generateVoiceResponse(
   // Build voice-specific session key based on phone number
   const normalizedPhone = from.replace(/\D/g, "");
   const sessionKey = `voice:${normalizedPhone}`;
-  const agentId = "main";
+  const agentId = voiceConfig.responseAgent || "main";
 
   // Resolve paths
   const storePath = agentRuntime.session.resolveStorePath(cfg.session?.store, { agentId });
@@ -216,8 +217,19 @@ export async function generateVoiceResponse(
   });
 
   // Resolve model from config
+  // Prefer explicit voice responseModel, then the agent primary model, then runtime defaults.
+  const agents = coreConfig?.agents as Record<string, unknown> | undefined;
+  const agentDefaults = (agents?.defaults ?? {}) as Record<string, unknown>;
+  const agentModelRaw = agentDefaults?.model;
+  // agents.defaults.model can be a string ("provider/model") or an object ({ primary: "..." })
+  const agentPrimary =
+    typeof agentModelRaw === "string"
+      ? agentModelRaw
+      : ((agentModelRaw as Record<string, unknown> | undefined)?.primary as string | undefined);
   const modelRef =
-    voiceConfig.responseModel || `${agentRuntime.defaults.provider}/${agentRuntime.defaults.model}`;
+    voiceConfig.responseModel ||
+    agentPrimary ||
+    `${agentRuntime.defaults.provider}/${agentRuntime.defaults.model}`;
   const slashIndex = modelRef.indexOf("/");
   const provider =
     slashIndex === -1 ? agentRuntime.defaults.provider : modelRef.slice(0, slashIndex);
@@ -233,7 +245,17 @@ export async function generateVoiceResponse(
   // Build system prompt with conversation history
   const basePrompt =
     voiceConfig.responseSystemPrompt ??
-    `You are ${agentName}, a helpful voice assistant on a phone call. Keep responses brief and conversational (1-2 sentences max). Be natural and friendly. The caller's phone number is ${from}. You have access to tools - use them when helpful.`;
+    `You are ${agentName}, a helpful voice assistant on a phone call. Keep responses brief and conversational (1-2 sentences max). Be natural and friendly. The caller's phone number is ${from}. You have access to tools - use them when helpful.
+
+IMPORTANT: Your responses will be read aloud by a text-to-speech engine. Write everything as it should be spoken:
+- Numbers: "13 degrees Celsius" not "13°C", "5 percent" not "5%"
+- Times: "2 thirty PM" not "14:30" or "2:30 PM"
+- Dates: "February 5th" not "2026-02-05"
+- URLs/paths: skip or describe them, don't read raw URLs
+- Abbreviations: spell out or use spoken form
+- No markdown, bullet points, or special formatting
+
+When the conversation is naturally over or the caller says goodbye, say a brief farewell and end your response with the exact tag [END_CALL]. This signals the system to hang up the phone after your farewell is spoken.`;
 
   let extraSystemPrompt = basePrompt;
   if (transcript.length > 0) {
@@ -249,6 +271,8 @@ export async function generateVoiceResponse(
   const runId = `voice:${callId}:${Date.now()}`;
 
   try {
+    let endCallRequested = false;
+
     const result = await agentRuntime.runEmbeddedPiAgent({
       sessionId,
       sessionKey,
@@ -268,13 +292,19 @@ export async function generateVoiceResponse(
       agentDir,
     });
 
-    const text = extractSpokenTextFromPayloads((result.payloads ?? []) as VoiceResponsePayload[]);
+    let text = extractSpokenTextFromPayloads((result.payloads ?? []) as VoiceResponsePayload[]);
 
     if (!text && result.meta?.aborted) {
       return { text: null, error: "Response generation was aborted" };
     }
 
-    return { text };
+    // Check for [END_CALL] marker and strip it from spoken text
+    if (text && text.includes("[END_CALL]")) {
+      endCallRequested = true;
+      text = text.replace(/\s*\[END_CALL\]\s*/g, "").trim() || null;
+    }
+
+    return { text, endCall: endCallRequested };
   } catch (err) {
     console.error(`[voice-call] Response generation failed:`, err);
     return { text: null, error: String(err) };
