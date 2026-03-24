@@ -127,16 +127,25 @@ export function applyGroupGating(params: ApplyGroupGatingParams) {
     conversationId: params.conversationId,
   });
   const requireMention = activation !== "always";
-  const selfJid = params.msg.selfJid?.replace(/:\\d+/, "");
-  const replySenderJid = params.msg.replyToSenderJid?.replace(/:\\d+/, "");
+  const selfJid = params.msg.selfJid?.replace(/:\d+/, "");
+  const replySenderJid = params.msg.replyToSenderJid?.replace(/:\d+/, "");
   const selfE164 = params.msg.selfE164 ? normalizeE164(params.msg.selfE164) : null;
   const replySenderE164 = params.msg.replyToSenderE164
     ? normalizeE164(params.msg.replyToSenderE164)
     : null;
+  // Detect reply-to-bot: compare JIDs and E.164 numbers.
+  // replyToSenderJid is pre-resolved from LID→phone in the inbound monitor,
+  // so a direct comparison covers the LID mismatch case.
   const implicitMention = Boolean(
     (selfJid && replySenderJid && selfJid === replySenderJid) ||
     (selfE164 && replySenderE164 && selfE164 === replySenderE164),
   );
+  // Temporary debug — remove after fix confirmed
+  if (params.msg.replyToBody || params.msg.replyToSenderJid || params.msg.replyToSenderE164) {
+    console.error(
+      `[DEBUG gating] selfJid=${selfJid} selfLid=${selfLid} selfE164=${selfE164} replySenderJid=${replySenderJid} replySenderE164=${replySenderE164} replyToBody=${params.msg.replyToBody?.slice(0, 20)} implicit=${implicitMention}`,
+    );
+  }
   const mentionGate = resolveMentionGating({
     requireMention,
     canDetectMention: true,
