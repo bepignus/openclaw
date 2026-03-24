@@ -44,11 +44,21 @@ import { sensitive } from "./zod-schema.sensitive.js";
 
 const ToolPolicyBySenderSchema = z.record(z.string(), ToolPolicySchema).optional();
 
-const DiscordIdSchema = z
-  .union([z.string(), z.number()])
-  .refine((value) => typeof value === "string", {
-    message: "Discord IDs must be strings (wrap numeric IDs in quotes).",
-  });
+const DiscordIdSchema = z.union([z.string(), z.number()]).transform((value, ctx) => {
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message:
+          `Discord ID "${String(value)}" is not a valid non-negative safe integer. ` +
+          `Wrap it in quotes in your config file.`,
+      });
+      return z.NEVER;
+    }
+    return String(value);
+  }
+  return value;
+});
 const DiscordIdListSchema = z.array(DiscordIdSchema);
 
 const TelegramInlineButtonsScopeSchema = z.enum(["off", "dm", "group", "all", "allowlist"]);
