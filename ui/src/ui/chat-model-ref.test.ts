@@ -4,20 +4,37 @@ import {
   createChatModelOverride,
   formatChatModelDisplay,
   normalizeChatModelOverrideValue,
+  resolveChatModelOverride,
+  resolvePreferredServerChatModel,
   resolveServerChatModelValue,
 } from "./chat-model-ref.ts";
-import type { ModelCatalogEntry } from "./types.ts";
+import {
+  createAmbiguousModelCatalog,
+  createModelCatalog,
+  DEEPSEEK_CHAT_MODEL,
+  OPENAI_GPT5_MINI_MODEL,
+} from "./chat-model.test-helpers.ts";
 
-const catalog: ModelCatalogEntry[] = [
-  { id: "gpt-5-mini", name: "GPT-5 Mini", provider: "openai" },
-  { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5", provider: "anthropic" },
-];
+const catalog = createModelCatalog(OPENAI_GPT5_MINI_MODEL, {
+  id: "claude-sonnet-4-5",
+  name: "Claude Sonnet 4.5",
+  provider: "anthropic",
+});
 
 describe("chat-model-ref helpers", () => {
   it("builds provider-qualified option values and labels", () => {
     expect(buildChatModelOption(catalog[0])).toEqual({
       value: "openai/gpt-5-mini",
       label: "gpt-5-mini · openai",
+    });
+  });
+
+  it("prepends provider for catalog models whose IDs contain a slash", () => {
+    expect(
+      buildChatModelOption({ id: "Qwen/Qwen3-32B", name: "Qwen3 32B", provider: "chutes" }),
+    ).toEqual({
+      value: "chutes/Qwen/Qwen3-32B",
+      label: "Qwen/Qwen3-32B · chutes",
     });
   });
 
@@ -28,13 +45,11 @@ describe("chat-model-ref helpers", () => {
   });
 
   it("keeps ambiguous raw overrides unchanged", () => {
-    const ambiguousCatalog: ModelCatalogEntry[] = [
-      { id: "gpt-5-mini", name: "GPT-5 Mini", provider: "openai" },
-      { id: "gpt-5-mini", name: "GPT-5 Mini", provider: "openrouter" },
-    ];
-
     expect(
-      normalizeChatModelOverrideValue(createChatModelOverride("gpt-5-mini"), ambiguousCatalog),
+      normalizeChatModelOverrideValue(
+        createChatModelOverride("gpt-5-mini"),
+        createAmbiguousModelCatalog("gpt-5-mini", "openai", "openrouter"),
+      ),
     ).toBe("gpt-5-mini");
   });
 
@@ -52,5 +67,51 @@ describe("chat-model-ref helpers", () => {
     expect(resolveServerChatModelValue("vllm/gpt-5-mini", "anthropic")).toBe(
       "vllm/gpt-5-mini",
     );
+  });
+
+  it("reports the override resolution source for unique catalog matches", () => {
+    expect(resolveChatModelOverride(createChatModelOverride("gpt-5-mini"), catalog)).toEqual({
+      value: "openai/gpt-5-mini",
+      source: "catalog",
+    });
+  });
+
+  it("reports ambiguous raw overrides without guessing a provider", () => {
+    expect(
+      resolveChatModelOverride(
+        createChatModelOverride("gpt-5-mini"),
+        createAmbiguousModelCatalog("gpt-5-mini", "openai", "openrouter"),
+      ),
+    ).toEqual({
+      value: "gpt-5-mini",
+      source: "raw",
+      reason: "ambiguous",
+    });
+  });
+
+  it("prefers the catalog provider over a stale server provider when the match is unique", () => {
+    expect(resolvePreferredServerChatModel("deepseek-chat", "zai", [DEEPSEEK_CHAT_MODEL])).toEqual({
+      value: "deepseek/deepseek-chat",
+      source: "catalog",
+    });
+  });
+
+  it("falls back to the server provider when the catalog misses or is ambiguous", () => {
+    expect(resolvePreferredServerChatModel("gpt-5-mini", "openai", [])).toEqual({
+      value: "openai/gpt-5-mini",
+      source: "server",
+      reason: "missing",
+    });
+    expect(
+      resolvePreferredServerChatModel(
+        "gpt-5-mini",
+        "openai",
+        createAmbiguousModelCatalog("gpt-5-mini", "openai", "openrouter"),
+      ),
+    ).toEqual({
+      value: "openai/gpt-5-mini",
+      source: "server",
+      reason: "ambiguous",
+    });
   });
 });

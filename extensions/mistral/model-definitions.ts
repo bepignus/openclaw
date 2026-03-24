@@ -38,7 +38,7 @@ const MISTRAL_MODEL_CATALOG = [
     input: ["text"],
     cost: { input: 0.5, output: 1.5, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 128000,
-    maxTokens: 40960,
+    maxTokens: 40000,
   },
   {
     id: "mistral-large-latest",
@@ -56,7 +56,7 @@ const MISTRAL_MODEL_CATALOG = [
     input: ["text", "image"],
     cost: { input: 0.4, output: 2, cacheRead: 0, cacheWrite: 0 },
     contextWindow: 262144,
-    maxTokens: 32768,
+    maxTokens: 8192,
   },
   {
     id: "mistral-small-latest",
