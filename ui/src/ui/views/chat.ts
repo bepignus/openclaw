@@ -249,6 +249,7 @@ function renderFallbackIndicator(status: FallbackIndicatorStatus | null | undefi
 }
 
 type ContextNoticeDefaults = {
+  modelProvider?: string | null;
   model: string | null;
   contextTokens: number | null;
 };
@@ -293,7 +294,7 @@ function resolveKnownContextThresholds(
   defaults: ContextNoticeDefaults | null | undefined,
 ): ContextThresholdMetadata | null {
   const rawModel = (session?.model ?? defaults?.model ?? "").trim().toLowerCase();
-  const provider = (session?.modelProvider ?? "").trim().toLowerCase();
+  const provider = (session?.modelProvider ?? defaults?.modelProvider ?? "").trim().toLowerCase();
   const candidates = new Set<string>();
   if (rawModel) {
     candidates.add(rawModel);
@@ -329,9 +330,6 @@ function renderContextNotice(
   defaults: ContextNoticeDefaults | null | undefined,
   showPricingThresholdNotice = true,
 ) {
-  if (session?.totalTokensFresh === false) {
-    return nothing;
-  }
   const inputUsed = session?.inputTokens ?? 0;
   const contextUsed = session?.totalTokens ?? 0;
   const hasContextUsed = contextUsed > 0;
