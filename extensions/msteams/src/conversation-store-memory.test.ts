@@ -131,4 +131,27 @@ describe("createMSTeamsConversationStoreMemory", () => {
     expect(found).not.toBeNull();
     expect(found!.conversationId).toBe("a:1only_dm");
   });
+
+  it("findByUserId matches personal conversation type case-insensitively", async () => {
+    const store = createMSTeamsConversationStoreMemory([
+      {
+        conversationId: "19:group@thread.tacv2",
+        reference: {
+          conversation: { id: "19:group@thread.tacv2", conversationType: "groupChat" },
+          user: { id: "user-ci", aadObjectId: "aad-ci", name: "CaseUser" },
+        },
+      },
+      {
+        conversationId: "a:1dm_Personal",
+        reference: {
+          conversation: { id: "a:1dm_Personal", conversationType: "Personal" },
+          user: { id: "user-ci", aadObjectId: "aad-ci", name: "CaseUser" },
+        },
+      },
+    ]);
+
+    const found = await store.findByUserId("aad-ci");
+    expect(found).not.toBeNull();
+    expect(found!.conversationId).toBe("a:1dm_Personal");
+  });
 });
