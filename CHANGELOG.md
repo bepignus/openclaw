@@ -8,6 +8,10 @@ Docs: https://docs.openclaw.ai
 
 ### Changes
 
+- Local Models/Tooling: add automated ReAct prompt wrapping for open-source models that lack native tool calling APIs or struggle to output valid tools natively. This enables functional tool ecosystems on generic `v1/chat/completions` endpoints.
+- Local Models/Provider Config: add `toolFallback: "react" | "none" | "auto"` to explicit model configuration block, defaulting to `auto` which discovers the capability using an API ping.
+- Local Models/React Profiles: add `reactProfile: "minimal" | "verbose"` to let operators scale the injected context window instructions based on model size and intelligence.
+
 - Control UI/markdown preview: restyle the agent workspace file preview dialog with a frosted backdrop, sized panel, and styled header, and integrate `@create-markdown/preview` v2 system theme for rich markdown rendering (headings, tables, code blocks, callouts, blockquotes) that auto-adapts to the app's light/dark design tokens. (#53411) Thanks @BunsDev.
 - Skills/install metadata: add one-click install recipes to bundled skills (coding-agent, gh-issues, openai-whisper-api, session-logs, tmux, trello, weather) so the CLI and Control UI can offer dependency installation when requirements are missing. (#53411) Thanks @BunsDev.
 - CLI/skills: soften missing-requirements label from "missing" to "needs setup" and surface API key setup guidance (where to get a key, CLI save command, storage path) in `openclaw skills info` output. (#53411) Thanks @BunsDev.
@@ -22,6 +26,7 @@ Docs: https://docs.openclaw.ai
 
 ### Fixes
 
+- Local Models/LM Studio: add an aggressive pre-parser that strips `</think>` and `<think>...</think>` internal reasoning blocks from the model's text stream before evaluating tool calls, stopping the infamous LM Studio "recursive nested JSON" parsing bug and preventing models from acting on hallucinated thoughts.
 - ACP/direct chats: always deliver a terminal ACP result when final TTS does not yield audio, even if block text already streamed earlier, and skip redundant empty-text final synthesis. (#53692) Thanks @w-sss.
 - Doctor/image generation: seed migrated legacy Nano Banana Google provider config with the `/v1beta` API root and an empty model list so `openclaw doctor --fix` completes and the migrated native Google image path keeps hitting the correct endpoint. (#53757) Thanks @mahopan.
 - Security/skills: validate skill installer metadata against strict regex allowlists per package manager, sanitize skill metadata for terminal output, add URL protocol allowlisting in markdown preview and skill homepage links, warn on non-bundled skill install sources, and remove unsafe `file://` workspace links. (#53471) Thanks @BunsDev.
