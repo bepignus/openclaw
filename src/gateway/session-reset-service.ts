@@ -254,15 +254,18 @@ export async function performGatewaySessionReset(params: {
   key: string;
   reason: "new" | "reset";
   commandSource: string;
+  cfg?: ReturnType<typeof loadConfig>;
+  target?: ReturnType<typeof resolveGatewaySessionStoreTarget>;
 }): Promise<
   | { ok: true; key: string; entry: SessionEntry }
   | { ok: false; error: ReturnType<typeof errorShape> }
 > {
-  const { cfg, target, storePath } = (() => {
-    const cfg = loadConfig();
-    const target = resolveGatewaySessionStoreTarget({ cfg, key: params.key });
-    return { cfg, target, storePath: target.storePath };
-  })();
+  if ((params.cfg && !params.target) || (!params.cfg && params.target)) {
+    throw new TypeError("performGatewaySessionReset requires cfg and target together");
+  }
+  const cfg = params.cfg ?? loadConfig();
+  const target = params.target ?? resolveGatewaySessionStoreTarget({ cfg, key: params.key });
+  const storePath = target.storePath;
   const { entry, legacyKey, canonicalKey } = loadSessionEntry(params.key);
   const hadExistingEntry = Boolean(entry);
   const hookEvent = createInternalHookEvent(
@@ -350,4 +353,14 @@ export async function performGatewaySessionReset(params: {
     });
   }
   return { ok: true, key: target.canonicalKey, entry: next };
+}
+
+export function resolveGatewaySessionResetTarget(params: {
+  cfg: ReturnType<typeof loadConfig>;
+  key: string;
+}) {
+  return resolveGatewaySessionStoreTarget({
+    cfg: params.cfg,
+    key: params.key,
+  });
 }
