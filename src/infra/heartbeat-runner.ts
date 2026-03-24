@@ -709,11 +709,18 @@ export async function runHeartbeatOnce(opts: {
     const suppressToolErrorWarnings = heartbeat?.suppressToolErrorWarnings === true;
     const bootstrapContextMode: "lightweight" | undefined =
       heartbeat?.lightContext === true ? "lightweight" : undefined;
-    // Event-driven heartbeats (exec completion, cron, hook/wake) must drain
-    // system events so the agent can see the results referenced by their
-    // prompt.  Periodic heartbeats skip the drain to avoid silently consuming
+    // Event-driven heartbeats (exec completion, cron, hook/wake, node
+    // notifications, etc.) must drain system events so the agent can see the
+    // results referenced by their prompt.  Only truly periodic heartbeats
+    // (interval timer, retry) skip the drain to avoid silently consuming
     // events that won't be persisted to the session transcript.
-    const isEventDriven = hasExecCompletion || hasCronEvents || preflight.isWakeReason;
+    //
+    // We invert the check: instead of enumerating every event-driven reason,
+    // we treat everything as event-driven UNLESS it's a known periodic reason.
+    // This is safer — new event sources get drain by default.
+    const reasonKind = resolveHeartbeatReasonKind(opts.reason);
+    const isPeriodicHeartbeat = reasonKind === "interval" || reasonKind === "retry";
+    const isEventDriven = !isPeriodicHeartbeat;
     const replyOpts = heartbeatModelOverride
       ? {
           isHeartbeat: true,
