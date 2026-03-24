@@ -1263,7 +1263,28 @@ export function renderApp(state: AppViewState) {
                     if (!configValue) {
                       return;
                     }
-                    updateConfigFormValue(state, ["agents", "defaultId"], agentId);
+                    const currentList = (
+                      getCurrentConfigValue() as {
+                        agents?: { list?: Record<string, unknown>[] };
+                      } | null
+                    )?.agents?.list;
+                    if (!Array.isArray(currentList)) {
+                      return;
+                    }
+                    // Work on a deep clone to avoid mutating live state
+                    const list = currentList.map((item) => ({
+                      ...item,
+                    }));
+                    const defaultIndex = list.findIndex((item) => item.default === true);
+                    if (defaultIndex >= 0) {
+                      delete list[defaultIndex].default;
+                    }
+                    const index = list.findIndex((item) => item.id === agentId);
+                    if (index < 0) {
+                      return;
+                    }
+                    list[index].default = true;
+                    updateConfigFormValue(state, ["agents", "list"], list);
                   },
                 }),
               )
