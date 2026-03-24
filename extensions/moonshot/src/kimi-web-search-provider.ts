@@ -201,7 +201,8 @@ async function runKimiSearch(params: {
           // Moonshot requires tool_call.function.arguments to be replayed
           // verbatim as the tool result content for $web_search.
           const verbatimArgs = toolCall.function?.arguments ?? "";
-          messages.push({ role: "tool", tool_call_id: toolCallId, content: verbatimArgs });
+          const toolName = toolCall.function?.name ?? "$web_search";
+          messages.push({ role: "tool", tool_call_id: toolCallId, name: toolName, content: verbatimArgs });
         }
         if (!pushed) {
           return { done: true, content: text ?? "No response", citations: [...collectedCitations] };
