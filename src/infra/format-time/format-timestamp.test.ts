@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatLocalIsoWithOffset } from "../../logging/timestamps.js";
 import { formatTimestamp } from "./format-datetime.js";
 
 describe("formatTimestamp", () => {
@@ -77,5 +78,16 @@ describe("formatTimestamp", () => {
       const result = formatTimestamp(testDate, { style: "short", timeZone: "Europe/Paris" });
       expect(result).toMatch(/^\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/);
     });
+  });
+
+  describe("long style parity", () => {
+    it.each(["UTC", "America/New_York", "Europe/Paris"])(
+      "matches formatLocalIsoWithOffset for %s",
+      (timeZone) => {
+        expect(formatTimestamp(testDate, { style: "long", timeZone })).toBe(
+          formatLocalIsoWithOffset(testDate, timeZone),
+        );
+      },
+    );
   });
 });

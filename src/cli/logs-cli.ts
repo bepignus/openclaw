@@ -75,16 +75,12 @@ export function formatLogTimestamp(
     return value;
   }
 
-  let timeString: string;
-  if (localTime) {
-    timeString = formatTimestamp(parsed, { style: "long" });
-  } else {
-    timeString = parsed.toISOString();
-  }
   if (mode === "pretty") {
-    return localTime ? formatTimestamp(parsed, { style: "short" }) : timeString.slice(11, 19);
+    return localTime
+      ? formatTimestamp(parsed, { style: "short" })
+      : parsed.toISOString().slice(11, 19);
   }
-  return timeString;
+  return localTime ? formatTimestamp(parsed, { style: "long" }) : parsed.toISOString();
 }
 
 function formatLogLine(

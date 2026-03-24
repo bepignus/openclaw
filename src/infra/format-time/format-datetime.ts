@@ -29,13 +29,7 @@ function resolveEffectiveTimezone(timeZone?: string): string {
     : Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
-function formatOffset(tz: string, date: Date): string {
-  const fmt = new Intl.DateTimeFormat("en", {
-    timeZone: tz,
-    timeZoneName: "longOffset",
-  });
-  const parts = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
-  const offsetRaw = parts.timeZoneName ?? "GMT";
+function formatOffset(offsetRaw: string): string {
   if (offsetRaw === "GMT") {
     return "+00:00";
   }
@@ -53,6 +47,7 @@ function getTimeInZone(
   minute: string;
   second: string;
   fractionalSecond: string;
+  timeZoneName: string;
 } {
   const fmt = new Intl.DateTimeFormat("en", {
     timeZone,
@@ -64,6 +59,7 @@ function getTimeInZone(
     second: "2-digit",
     hour12: false,
     fractionalSecondDigits: 3 as 1 | 2 | 3,
+    timeZoneName: "longOffset",
   });
   const parts = Object.fromEntries(fmt.formatToParts(date).map((p) => [p.type, p.value]));
   return {
@@ -74,6 +70,7 @@ function getTimeInZone(
     minute: parts.minute,
     second: parts.second,
     fractionalSecond: parts.fractionalSecond,
+    timeZoneName: parts.timeZoneName ?? "GMT",
   };
 }
 
@@ -81,7 +78,7 @@ export function formatTimestamp(date: Date, options?: UnifiedTimestampOptions): 
   const style = options?.style ?? "medium";
   const timeZone = resolveEffectiveTimezone(options?.timeZone);
   const time = getTimeInZone(date, timeZone);
-  const offset = formatOffset(timeZone, date);
+  const offset = formatOffset(time.timeZoneName);
 
   switch (style) {
     case "short":
