@@ -125,6 +125,9 @@ describe("lmstudio-models", () => {
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: 64000,
       maxTokens: SELF_HOSTED_DEFAULT_MAX_TOKENS,
+      compat: {
+        supportsUsageInStreaming: true,
+      },
     });
     expect(models[1]).toEqual({
       id: "deepseek-r1",
@@ -134,6 +137,9 @@ describe("lmstudio-models", () => {
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       contextWindow: SELF_HOSTED_DEFAULT_CONTEXT_WINDOW,
       maxTokens: SELF_HOSTED_DEFAULT_MAX_TOKENS,
+      compat: {
+        supportsUsageInStreaming: true,
+      },
     });
   });
 
