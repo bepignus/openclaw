@@ -54,7 +54,7 @@ describe("brave web search provider", () => {
     const provider = createBraveWebSearchProvider();
     const tool = provider.createTool({
       config: {},
-      searchConfig: { brave: { apiKey: "BSA..." } },
+      searchConfig: { apiKey: "BSA_test_key" },
     });
     if (!tool) {
       throw new Error("Expected tool definition");
