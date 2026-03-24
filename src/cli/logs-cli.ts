@@ -82,7 +82,7 @@ export function formatLogTimestamp(
     timeString = parsed.toISOString();
   }
   if (mode === "pretty") {
-    return formatTimestamp(parsed, { style: "short" });
+    return localTime ? formatTimestamp(parsed, { style: "short" }) : timeString.slice(11, 19);
   }
   return timeString;
 }

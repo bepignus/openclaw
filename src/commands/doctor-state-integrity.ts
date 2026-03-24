@@ -11,8 +11,8 @@ import {
   loadSessionStore,
   resolveMainSessionKey,
   resolveSessionFilePath,
+  resolveSessionFilePathOptions,
   resolveSessionTranscriptsDirForAgent,
-  resolveSessionTranscriptPathInDir,
   resolveStorePath,
 } from "../config/sessions.js";
 import { resolveRequiredHomeDir } from "../infra/home-dir.js";
@@ -51,19 +51,6 @@ function existsFile(filePath: string): boolean {
   } catch {
     return false;
   }
-}
-
-function resolveExistingSessionTranscriptPath(
-  sessionId: string,
-  entry: { sessionFile?: string } | undefined,
-  sessionsDir: string,
-): string {
-  const configuredPath = resolveSessionFilePath(sessionId, entry, { sessionsDir });
-  if (existsFile(configuredPath)) {
-    return configuredPath;
-  }
-  const defaultPath = resolveSessionTranscriptPathInDir(sessionId, sessionsDir);
-  return existsFile(defaultPath) ? defaultPath : configuredPath;
 }
 
 function canWriteDir(dir: string): boolean {
@@ -719,6 +706,7 @@ export async function noteStateIntegrity(
   }
 
   const store = loadSessionStore(storePath);
+  const sessionPathOpts = resolveSessionFilePathOptions({ agentId, storePath });
   const entries = Object.entries(store).filter(([, entry]) => entry && typeof entry === "object");
   if (entries.length > 0) {
     const recent = entries
@@ -735,7 +723,7 @@ export async function noteStateIntegrity(
       if (!sessionId) {
         return false;
       }
-      const transcriptPath = resolveExistingSessionTranscriptPath(sessionId, entry, sessionsDir);
+      const transcriptPath = resolveSessionFilePath(sessionId, entry, sessionPathOpts);
       return !existsFile(transcriptPath);
     });
     if (missing.length > 0) {
@@ -752,10 +740,10 @@ export async function noteStateIntegrity(
     const mainKey = resolveMainSessionKey(cfg);
     const mainEntry = store[mainKey];
     if (mainEntry?.sessionId) {
-      const transcriptPath = resolveExistingSessionTranscriptPath(
+      const transcriptPath = resolveSessionFilePath(
         mainEntry.sessionId,
         mainEntry,
-        sessionsDir,
+        sessionPathOpts,
       );
       if (!existsFile(transcriptPath)) {
         warnings.push(
@@ -780,7 +768,7 @@ export async function noteStateIntegrity(
       }
       try {
         referencedTranscriptPaths.add(
-          path.resolve(resolveExistingSessionTranscriptPath(entry.sessionId, entry, sessionsDir)),
+          path.resolve(resolveSessionFilePath(entry.sessionId, entry, sessionPathOpts)),
         );
       } catch {
         // ignore invalid legacy paths
