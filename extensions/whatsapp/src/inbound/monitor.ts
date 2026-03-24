@@ -369,14 +369,11 @@ export async function monitorWebInbox(options: {
     };
     const sendMedia = async (payload: AnyMessageContent) => {
       const caption = "caption" in payload ? (payload as { caption?: string }).caption : undefined;
-      if (caption) {
-        const mentions = extractOutboundMentions(caption, groupJidMap);
-        if (mentions.length > 0) {
-          await sock.sendMessage(chatJid, { ...payload, mentions } as AnyMessageContent);
-          return;
-        }
-      }
-      await sock.sendMessage(chatJid, payload);
+      const mentions = caption ? extractOutboundMentions(caption, groupJidMap) : [];
+      await sock.sendMessage(
+        chatJid,
+        mentions.length > 0 ? ({ ...payload, mentions } as AnyMessageContent) : payload,
+      );
     };
     const timestamp = inbound.messageTimestampMs;
     const mentionedJids = extractMentionedJids(msg.message as proto.IMessage | undefined);
