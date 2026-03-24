@@ -332,15 +332,15 @@ function renderContextNotice(
 ) {
   const inputUsed = session?.inputTokens ?? 0;
   const contextUsed = session?.totalTokens ?? 0;
-  const hasContextUsed = contextUsed > 0;
+  const hasFreshContextUsed = session?.totalTokensFresh !== false && contextUsed > 0;
   const runtimeLimit = session?.contextTokens ?? defaults?.contextTokens ?? 0;
   const known = resolveKnownContextThresholds(session, defaults);
   const modelLimit = known?.modelContextTokens ?? runtimeLimit;
-  if (!modelLimit || (!hasContextUsed && !inputUsed)) {
+  if (!modelLimit || (!hasFreshContextUsed && !inputUsed)) {
     return nothing;
   }
 
-  const effectiveContextUsed = hasContextUsed ? contextUsed : inputUsed;
+  const effectiveContextUsed = hasFreshContextUsed ? contextUsed : inputUsed;
   const modelRatio = effectiveContextUsed / modelLimit;
   const shouldShowPricing =
     showPricingThresholdNotice &&
@@ -357,7 +357,8 @@ function renderContextNotice(
     ? (known?.pricingThresholdTokens ?? null)
     : null;
   const shouldShowModelWarning = effectiveContextUsed >= modelLimit;
-  const shouldShowCompactionHint = shouldShowPricing && hasContextUsed && contextUsed < modelLimit;
+  const shouldShowCompactionHint =
+    shouldShowPricing && hasFreshContextUsed && contextUsed < modelLimit;
   const shouldShow = shouldShowPricing || shouldShowModelWarning || shouldShowModel;
   if (!shouldShow) {
     return nothing;
@@ -388,7 +389,7 @@ function renderContextNotice(
           pricingThreshold
             ? html`
               ${
-                hasContextUsed
+                hasFreshContextUsed
                   ? html`
                       <span class="context-notice__separator">/</span>
                     `
