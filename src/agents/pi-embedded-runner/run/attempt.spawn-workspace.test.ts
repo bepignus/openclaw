@@ -39,6 +39,7 @@ const hoisted = vi.hoisted(() => {
     contextFiles: [],
   }));
   const getGlobalHookRunnerMock = vi.fn<() => unknown>(() => undefined);
+  const createOpenAIWebSocketStreamFnMock = vi.fn();
   const sessionManager = {
     getLeafEntry: vi.fn(() => null),
     branch: vi.fn(),
@@ -55,6 +56,7 @@ const hoisted = vi.hoisted(() => {
     acquireSessionWriteLockMock,
     resolveBootstrapContextForRunMock,
     getGlobalHookRunnerMock,
+    createOpenAIWebSocketStreamFnMock,
     sessionManager,
   };
 });
@@ -94,6 +96,7 @@ vi.mock("../../pi-embedded-subscribe.js", () => ({
 
 vi.mock("../../../plugins/hook-runner-global.js", () => ({
   getGlobalHookRunner: hoisted.getGlobalHookRunnerMock,
+  initializeGlobalHookRunner: () => {},
 }));
 
 vi.mock("../../../infra/machine-name.js", () => ({
@@ -204,7 +207,8 @@ vi.mock("../extra-params.js", () => ({
 }));
 
 vi.mock("../../openai-ws-stream.js", () => ({
-  createOpenAIWebSocketStreamFn: vi.fn(),
+  createOpenAIWebSocketStreamFn: (...args: unknown[]) =>
+    hoisted.createOpenAIWebSocketStreamFnMock(...args),
   releaseWsSession: () => {},
 }));
 
@@ -633,6 +637,58 @@ describe("runEmbeddedAttempt cache-ttl tracking after compaction", () => {
         modelId: "claude-sonnet-4-20250514",
         timestamp: expect.any(Number),
       }),
+    );
+  });
+});
+
+describe("runEmbeddedAttempt websocket transport wiring", () => {
+  beforeEach(() => {
+    hoisted.createOpenAIWebSocketStreamFnMock.mockReset().mockReturnValue(vi.fn());
+    hoisted.createAgentSessionMock.mockReset().mockImplementation(async () => ({
+      session: createDefaultEmbeddedSession(),
+    }));
+    hoisted.sessionManagerOpenMock.mockReset().mockResolvedValue(hoisted.sessionManager);
+    hoisted.subscribeEmbeddedPiSessionMock.mockReset().mockReturnValue(createSubscriptionMock());
+    hoisted.acquireSessionWriteLockMock.mockReset().mockResolvedValue(async () => {});
+    hoisted.resolveSandboxContextMock.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("uses websocket transport for openai-codex responses models", async () => {
+    const getApiKey = vi.fn(async () => "codex-api-key");
+    const authStorage = {
+      getApiKey,
+    } as unknown as AuthStorage;
+
+    await runEmbeddedAttempt({
+      sessionId: "embedded-session",
+      sessionKey: "agent:main:discord:direct:test",
+      sessionFile: "/tmp/openclaw-session.jsonl",
+      workspaceDir: "/tmp/openclaw-workspace",
+      agentDir: "/tmp/openclaw-agent",
+      config: {},
+      prompt: "hello",
+      timeoutMs: 10_000,
+      runId: "run-openai-codex-ws",
+      provider: "openai-codex",
+      modelId: "gpt-5.4",
+      model: {
+        ...testModel,
+        provider: "openai-codex",
+        api: "openai-codex-responses" as Api,
+      } as Model<Api>,
+      authStorage,
+      modelRegistry: {} as ModelRegistry,
+      thinkLevel: "off",
+      senderIsOwner: true,
+      disableMessageTool: true,
+    });
+
+    expect(getApiKey).toHaveBeenCalledWith("openai-codex");
+    expect(hoisted.createOpenAIWebSocketStreamFnMock).toHaveBeenCalledTimes(1);
+    expect(hoisted.createOpenAIWebSocketStreamFnMock).toHaveBeenCalledWith(
+      "codex-api-key",
+      "embedded-session",
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 });
