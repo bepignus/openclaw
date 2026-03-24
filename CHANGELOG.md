@@ -8,6 +8,8 @@ Docs: https://docs.openclaw.ai
 
 ### Changes
 
+- Models/openai-compatible: restore streamed usage accounting for allowlisted OpenAI-compatible providers while keeping generic providers conservative by default and preserving carveouts for known-bad endpoints. (#50045) Thanks @xiwuqi.
+
 ### Fixes
 
 ## 2026.3.23
