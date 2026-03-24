@@ -32,6 +32,7 @@ const GEMINI_API_BASE = DEFAULT_GOOGLE_API_BASE_URL;
 
 type GeminiConfig = {
   apiKey?: string;
+  baseUrl?: string;
   model?: string;
 };
 
@@ -77,13 +78,19 @@ function resolveGeminiModel(gemini?: GeminiConfig): string {
   return model || DEFAULT_GEMINI_MODEL;
 }
 
+function resolveGeminiBaseUrl(gemini?: GeminiConfig): string {
+  const baseUrl = typeof gemini?.baseUrl === "string" ? gemini.baseUrl.trim() : "";
+  return baseUrl ? baseUrl.replace(/\/$/, "") : GEMINI_API_BASE;
+}
+
 async function runGeminiSearch(params: {
   query: string;
   apiKey: string;
+  baseUrl: string;
   model: string;
   timeoutSeconds: number;
 }): Promise<{ content: string; citations: Array<{ url: string; title?: string }> }> {
-  const endpoint = `${GEMINI_API_BASE}/models/${params.model}:generateContent`;
+  const endpoint = `${params.baseUrl}/models/${params.model}:generateContent`;
 
   return withTrustedWebSearchEndpoint(
     {
@@ -204,10 +211,12 @@ function createGeminiToolDefinition(
         searchConfig?.maxResults ??
         undefined;
       const model = resolveGeminiModel(geminiConfig);
+      const baseUrl = resolveGeminiBaseUrl(geminiConfig);
       const cacheKey = buildSearchCacheKey([
         "gemini",
         query,
         resolveSearchCount(count, DEFAULT_SEARCH_COUNT),
+        baseUrl,
         model,
       ]);
       const cached = readCachedSearchPayload(cacheKey);
@@ -219,6 +228,7 @@ function createGeminiToolDefinition(
       const result = await runGeminiSearch({
         query,
         apiKey,
+        baseUrl,
         model,
         timeoutSeconds: resolveSearchTimeoutSeconds(searchConfig),
       });
@@ -276,5 +286,6 @@ export function createGeminiWebSearchProvider(): WebSearchProviderPlugin {
 
 export const __testing = {
   resolveGeminiApiKey,
+  resolveGeminiBaseUrl,
   resolveGeminiModel,
 } as const;

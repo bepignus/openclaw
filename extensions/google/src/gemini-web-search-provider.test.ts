@@ -16,3 +16,32 @@ describe("gemini web search provider", () => {
     expect(__testing.resolveGeminiModel({ model: "gemini-2.5-pro" })).toBe("gemini-2.5-pro");
   });
 });
+
+describe("gemini web search baseUrl resolution", () => {
+  it("returns default baseUrl when not configured", () => {
+    expect(__testing.resolveGeminiBaseUrl()).toBe(
+      "https://generativelanguage.googleapis.com/v1beta",
+    );
+    expect(__testing.resolveGeminiBaseUrl({})).toBe(
+      "https://generativelanguage.googleapis.com/v1beta",
+    );
+  });
+
+  it("returns configured baseUrl", () => {
+    expect(__testing.resolveGeminiBaseUrl({ baseUrl: "https://proxy.example.com/gemini" })).toBe(
+      "https://proxy.example.com/gemini",
+    );
+  });
+
+  it("strips trailing slash", () => {
+    expect(__testing.resolveGeminiBaseUrl({ baseUrl: "https://proxy.example.com/gemini/" })).toBe(
+      "https://proxy.example.com/gemini",
+    );
+  });
+
+  it("trims whitespace", () => {
+    expect(
+      __testing.resolveGeminiBaseUrl({ baseUrl: "  https://proxy.example.com/gemini  " }),
+    ).toBe("https://proxy.example.com/gemini");
+  });
+});
