@@ -130,7 +130,56 @@ type SessionResetModule = typeof import("../gateway/session-reset-service.js");
 type SessionResetDeps = {
   loadConfig: ReturnType<typeof vi.fn>;
   performGatewaySessionReset: ReturnType<typeof vi.fn>;
+  resolveGatewaySessionResetTarget: ReturnType<typeof vi.fn>;
 };
+
+function resolveMockGatewayTarget(params: { key: string; cfg: OpenClawConfig }) {
+  const trimmedKey = params.key.trim();
+  const lowered = trimmedKey.toLowerCase();
+  const sessionMainKey = (params.cfg.session?.mainKey ?? "main").trim().toLowerCase() || "main";
+  const agentList = Array.isArray(params.cfg.agents?.list) ? params.cfg.agents.list : [];
+  const defaultAgentId =
+    (agentList.find((agent) => agent?.default)?.id ?? agentList[0]?.id ?? "main")
+      ?.trim()
+      .toLowerCase() || "main";
+
+  if (lowered === "global" || lowered === "unknown") {
+    return {
+      agentId: defaultAgentId,
+      storePath: "/tmp/session-store.json",
+      canonicalKey: lowered,
+      storeKeys: [lowered],
+    };
+  }
+
+  let canonicalKey = lowered;
+  let agentId = defaultAgentId;
+  if (lowered.startsWith("agent:")) {
+    const parts = lowered.split(":");
+    agentId = parts[1] || defaultAgentId;
+    const rest = parts.slice(2).join(":");
+    if (rest === "main" || rest === sessionMainKey) {
+      canonicalKey = `agent:${agentId}:${sessionMainKey}`;
+    } else {
+      canonicalKey = `agent:${agentId}:${rest}`;
+    }
+  } else if (lowered === "main" || lowered === sessionMainKey) {
+    canonicalKey =
+      params.cfg.session?.scope === "global"
+        ? "global"
+        : `agent:${defaultAgentId}:${sessionMainKey}`;
+  } else {
+    canonicalKey = `agent:${defaultAgentId}:${lowered}`;
+  }
+
+  const storeKeys = Array.from(new Set([canonicalKey, trimmedKey]));
+  return {
+    agentId,
+    storePath: "/tmp/session-store.json",
+    canonicalKey,
+    storeKeys,
+  };
+}
 
 type RegistryImportOptions = {
   sessionResetImportError?: Error;
@@ -171,6 +220,9 @@ async function createApiHarness(options?: RegistryImportOptions) {
 
   const deps: SessionResetDeps = {
     loadConfig: vi.fn(() => ({}) as OpenClawConfig),
+    resolveGatewaySessionResetTarget: vi.fn(({ key, cfg }) =>
+      resolveMockGatewayTarget({ key, cfg }),
+    ),
     performGatewaySessionReset: vi.fn(async (payload) => ({
       ok: true,
       key: payload.key,
@@ -184,6 +236,8 @@ async function createApiHarness(options?: RegistryImportOptions) {
     emitSessionUnboundLifecycleEvent: vi.fn(async () => {}),
     performGatewaySessionReset:
       deps.performGatewaySessionReset as SessionResetModule["performGatewaySessionReset"],
+    resolveGatewaySessionResetTarget:
+      deps.resolveGatewaySessionResetTarget as SessionResetModule["resolveGatewaySessionResetTarget"],
   });
 
   const loadSessionResetModule: () => Promise<SessionResetModule> =
@@ -385,8 +439,19 @@ describe("plugin resetSession", () => {
         key: "agent:main:demo",
         reason: "new",
         commandSource: "plugin:demo-plugin",
+        cfg: deps.loadConfig.mock.results[0]?.value,
+        target: {
+          agentId: "main",
+          storePath: "/tmp/session-store.json",
+          canonicalKey: "agent:main:demo",
+          storeKeys: ["agent:main:demo"],
+        },
       });
       expect(deps.loadConfig).toHaveBeenCalledTimes(1);
+      expect(deps.resolveGatewaySessionResetTarget).toHaveBeenCalledWith({
+        cfg: deps.loadConfig.mock.results[0]?.value,
+        key: "agent:main:demo",
+      });
       expect(result).toEqual({
         ok: true,
         key: "agent:main:canonical",
@@ -409,6 +474,13 @@ describe("plugin resetSession", () => {
         key: "agent:main:demo",
         reason: "reset",
         commandSource: "plugin:demo-plugin",
+        cfg: deps.loadConfig.mock.results[0]?.value,
+        target: {
+          agentId: "main",
+          storePath: "/tmp/session-store.json",
+          canonicalKey: "agent:main:demo",
+          storeKeys: ["agent:main:demo"],
+        },
       });
     });
 
@@ -443,6 +515,14 @@ describe("plugin resetSession", () => {
         sessionId: "session-live-config",
       });
       expect(deps.loadConfig).toHaveBeenCalledTimes(2);
+      expect(deps.resolveGatewaySessionResetTarget).toHaveBeenNthCalledWith(1, {
+        cfg: liveConfig,
+        key: "agent:ops:MAIN",
+      });
+      expect(deps.resolveGatewaySessionResetTarget).toHaveBeenNthCalledWith(2, {
+        cfg: liveConfig,
+        key: "agent:ops:work",
+      });
     });
 
     it('falls back to "new" for invalid runtime reason values', async () => {
@@ -463,6 +543,13 @@ describe("plugin resetSession", () => {
         key: "agent:main:demo",
         reason: "new",
         commandSource: "plugin:demo-plugin",
+        cfg: deps.loadConfig.mock.results[0]?.value,
+        target: {
+          agentId: "main",
+          storePath: "/tmp/session-store.json",
+          canonicalKey: "agent:main:demo",
+          storeKeys: ["agent:main:demo"],
+        },
       });
     });
   });
@@ -501,7 +588,7 @@ describe("plugin resetSession", () => {
 
     it("normalizes canonicalization failure before invoking the reset helper", async () => {
       const { api, deps } = await createApiHarness();
-      deps.loadConfig.mockImplementation(() => {
+      deps.resolveGatewaySessionResetTarget.mockImplementation(() => {
         throw new Error("bad session key");
       });
 
