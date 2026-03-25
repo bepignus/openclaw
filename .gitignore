@@ -93,6 +93,7 @@ USER.md
 
 # local tooling
 .serena/
+.mcp.json
 
 # Agent credentials and memory (NEVER COMMIT)
 /memory/
