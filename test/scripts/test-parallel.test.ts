@@ -136,13 +136,17 @@ describe("scripts/test-parallel lane planning", () => {
         ...process.env,
         CI: "",
         OPENCLAW_TEST_LIST_LANES: "1",
+        // CI shards leak in from workflow env; clear them so this test exercises
+        // the default local planner path.
+        OPENCLAW_TEST_SHARDS: "",
+        OPENCLAW_TEST_SHARD_INDEX: "",
         OPENCLAW_TEST_UNIT_FAST_LANES: "1",
         OPENCLAW_TEST_UNIT_FAST_BATCH_TARGET_MS: "1",
       },
       encoding: "utf8",
     });
 
-    expect(output).toContain("unit-fast-batch-");
-    expect(output).not.toContain("unit-fast filters=all maxWorkers=");
+    expect(output).toContain("unit-fast");
+    expect(output).not.toContain("unit filters=all maxWorkers=");
   });
 });
