@@ -2,10 +2,15 @@ import { resolveAgentConfig } from "../../agents/agent-scope.js";
 import { clearSessionAuthProfileOverride } from "../../agents/auth-profiles/session-override.js";
 import { lookupContextTokens } from "../../agents/context.js";
 import { DEFAULT_CONTEXT_TOKENS } from "../../agents/defaults.js";
-import type { ModelCatalogEntry } from "../../agents/model-catalog.js";
+import {
+  findModelInCatalog,
+  modelSupportsVision,
+  type ModelCatalogEntry,
+} from "../../agents/model-catalog.js";
 import {
   buildConfiguredModelCatalog,
   buildAllowedModelSet,
+  buildModelAliasIndex,
   type ModelAliasIndex,
   modelKey,
   normalizeModelRef,
@@ -16,6 +21,7 @@ import {
 } from "../../agents/model-selection.js";
 import type { OpenClawConfig } from "../../config/config.js";
 import type { SessionEntry } from "../../config/sessions/types.js";
+import type { AgentModelConfig } from "../../config/types.agents-shared.js";
 import { applyModelOverrideToSessionEntry } from "../../sessions/model-overrides.js";
 import { resolveThreadParentSessionKey } from "../../sessions/session-key-utils.js";
 import type { ThinkLevel } from "./directives.js";
@@ -60,6 +66,111 @@ function loadModelCatalogRuntime() {
 function loadSessionStoreRuntime() {
   sessionStoreRuntimePromise ??= import("../../config/sessions/store.runtime.js");
   return sessionStoreRuntimePromise;
+}
+
+/**
+ * Collect all configured image models (primary + fallbacks) into a Set of model keys.
+ * Resolves aliases using aliasIndex and defaultProvider.
+ * Returns a Set of both raw strings and resolved "provider/model" keys.
+ */
+function collectImageModelKeys(
+  imageModelConfig: AgentModelConfig | undefined,
+  aliasIndex?: ModelAliasIndex,
+  defaultProvider?: string,
+): Set<string> {
+  const keys = new Set<string>();
+  if (!imageModelConfig) {
+    return keys;
+  }
+
+  const addModelKey = (rawModel: string) => {
+    const trimmed = rawModel.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    // Only add provider-qualified raw strings; providerless entries are resolved below.
+    // This ensures image-safe matching uses provider-qualified keys, preventing incorrect
+    // matches when two providers share a model ID but only one supports images.
+    const trimmedSlash = trimmed.indexOf("/");
+    if (trimmedSlash > 0) {
+      keys.add(trimmed);
+    }
+
+    // Also resolve alias and add canonical key
+    if (aliasIndex && defaultProvider) {
+      const resolved = resolveModelRefFromString({
+        raw: trimmed,
+        defaultProvider,
+        aliasIndex,
+      });
+      if (resolved) {
+        keys.add(modelKey(resolved.ref.provider, resolved.ref.model));
+      }
+    }
+  };
+
+  if (typeof imageModelConfig === "string") {
+    addModelKey(imageModelConfig);
+  } else {
+    if (imageModelConfig.primary?.trim()) {
+      addModelKey(imageModelConfig.primary);
+    }
+    if (Array.isArray(imageModelConfig.fallbacks)) {
+      for (const fb of imageModelConfig.fallbacks) {
+        if (fb?.trim()) {
+          addModelKey(fb);
+        }
+      }
+    }
+  }
+  return keys;
+}
+
+/**
+ * Check if a given provider/model combination is in the set of image models.
+ * Checks provider-qualified keys only:
+ * 1. "provider/model" format (exact match against provider-qualified keys)
+ * 2. Stored model string directly (for provider-qualified raw entries like "openai/gpt-4.1")
+ * 3. Pure name match requiring provider alignment (handles provider-qualified imageModel
+ *    entries matching providerless stored models)
+ */
+function isImageModel(provider: string, model: string, imageModelKeys: Set<string>): boolean {
+  const modelSlash = model.indexOf("/");
+  const pureModel = modelSlash > 0 ? model.slice(modelSlash + 1) : model;
+  const effectiveProvider = modelSlash > 0 ? model.slice(0, modelSlash) : provider;
+
+  // 1. Check exact provider/model key match
+  const key = modelKey(effectiveProvider, pureModel);
+  if (imageModelKeys.has(key)) {
+    return true;
+  }
+
+  // 2. Check stored model string directly against provider-qualified entries
+  if (imageModelKeys.has(model)) {
+    return true;
+  }
+
+  // 3. Match by pure name with required provider alignment
+  // This handles provider-qualified imageModel entries (e.g., "provider-a/model-x")
+  // matching stored models. The effectiveProvider must match the entry's provider.
+  for (const entry of imageModelKeys) {
+    const slash = entry.indexOf("/");
+    if (slash <= 0) {
+      // Skip providerless entries - all entries should be provider-qualified
+      // after collectImageModelKeys resolves them with defaultProvider
+      continue;
+    }
+    const entryPureModel = entry.slice(slash + 1);
+    if (entryPureModel === pureModel) {
+      const entryProvider = entry.slice(0, slash);
+      if (effectiveProvider === entryProvider) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 const FUZZY_VARIANT_TOKENS = [
@@ -302,6 +413,9 @@ export async function createModelSelectionState(params: {
   /** True when heartbeat.model was explicitly resolved for this run.
    *  In that case, skip session-stored overrides so the heartbeat selection wins. */
   hasResolvedHeartbeatModelOverride?: boolean;
+  /** True when images triggered a model switch to imageModel.
+   *  In that case, skip session-stored overrides so the image model wins. */
+  hasAppliedImageModelOverride?: boolean;
 }): Promise<ModelSelectionState> {
   const timingEnabled = shouldLogModelSelectionTiming();
   const startMs = timingEnabled ? Date.now() : 0;
@@ -413,9 +527,44 @@ export async function createModelSelectionState(params: {
     parentSessionKey,
   });
   // Skip stored session model override only when an explicit heartbeat.model
-  // was resolved. Heartbeat runs without heartbeat.model should still inherit
+  // was resolved. For image-triggered model switches, we check if the stored
+  // override model supports images (is in the imageModel list). If not, we
+  // skip the stored override to allow automatic image model switching.
+  // Heartbeat runs without heartbeat.model should still inherit
   // the regular session/parent model override behavior.
-  const skipStoredOverride = params.hasResolvedHeartbeatModelOverride === true;
+  const skipForHeartbeat = params.hasResolvedHeartbeatModelOverride === true;
+
+  // When images triggered a model switch, check if stored override is an image model
+  let skipForImageSwitch = false;
+  if (params.hasAppliedImageModelOverride && storedOverride?.model) {
+    // Build alias index for resolving model aliases
+    const aliasIndex = buildModelAliasIndex({ cfg, defaultProvider });
+    const imageModelKeys = collectImageModelKeys(
+      cfg.agents?.defaults?.imageModel,
+      aliasIndex,
+      defaultProvider,
+    );
+    const storedProvider = storedOverride.provider || defaultProvider;
+    const storedModel = storedOverride.model;
+
+    // Check if stored override is in the configured imageModel list
+    if (!isImageModel(storedProvider, storedModel, imageModelKeys)) {
+      // Not in configured list - check catalog for vision capability
+      const catalog = await (await loadModelCatalogRuntime()).loadModelCatalog({ config: cfg });
+      const catalogEntry = findModelInCatalog(catalog, storedProvider, storedModel);
+      if (modelSupportsVision(catalogEntry)) {
+        // Stored model supports vision (via catalog) - add to keys and don't skip
+        imageModelKeys.add(modelKey(storedProvider, storedModel));
+      } else {
+        // Stored override is not an image model, skip it for image requests
+        skipForImageSwitch = true;
+      }
+    }
+  }
+
+  const skipStoredOverride = skipForHeartbeat || skipForImageSwitch;
+  // Track if we're using a stored override (for auth profile logic below)
+  let usingStoredOverride = false;
   if (storedOverride?.model && !skipStoredOverride) {
     const normalizedStoredOverride = normalizeModelRef(
       storedOverride.provider || defaultProvider,
@@ -425,10 +574,23 @@ export async function createModelSelectionState(params: {
     if (allowedModelKeys.size === 0 || allowedModelKeys.has(key)) {
       provider = normalizedStoredOverride.provider;
       model = normalizedStoredOverride.model;
+      usingStoredOverride = true;
     }
   }
 
-  if (sessionEntry && sessionStore && sessionKey && sessionEntry.authProfileOverride) {
+  // Skip auth profile override clear when image model is temporarily switched
+  // AND we're not using a user-selected stored override.
+  // The provider change is transient and should not clear saved credentials.
+  // When using stored override, the user explicitly chose a model, so auth profile
+  // checks should proceed normally.
+  const skipAuthProfileClear = params.hasAppliedImageModelOverride && !usingStoredOverride;
+  if (
+    sessionEntry &&
+    sessionStore &&
+    sessionKey &&
+    sessionEntry.authProfileOverride &&
+    !skipAuthProfileClear
+  ) {
     const { ensureAuthProfileStore } = await import("../../agents/auth-profiles.runtime.js");
     const store = ensureAuthProfileStore(undefined, {
       allowKeychainPrompt: false,

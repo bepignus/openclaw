@@ -56,6 +56,9 @@ export async function resolveSessionAuthProfileOverride(params: {
   sessionKey?: string;
   storePath?: string;
   isNewSession: boolean;
+  /** True when images triggered a model switch to imageModel.
+   *  In that case, preserve the saved auth profile even if provider differs. */
+  hasAppliedImageModelOverride?: boolean;
 }): Promise<string | undefined> {
   const {
     cfg,
@@ -66,6 +69,7 @@ export async function resolveSessionAuthProfileOverride(params: {
     sessionKey,
     storePath,
     isNewSession,
+    hasAppliedImageModelOverride,
   } = params;
   if (!sessionEntry || !sessionStore || !sessionKey) {
     return sessionEntry?.authProfileOverride;
@@ -80,13 +84,35 @@ export async function resolveSessionAuthProfileOverride(params: {
     current = undefined;
   }
 
+  // When image model is temporarily switched to a different provider, track
+  // whether we skipped clearing the session due to hasAppliedImageModelOverride.
+  // This is used later to prevent persisting the image provider's profile,
+  // which would overwrite the user's saved text-provider credential.
+  let clearedDueToProviderMismatch = false;
+
   if (current && !isProfileForProvider({ provider, profileId: current, store })) {
-    await clearSessionAuthProfileOverride({ sessionEntry, sessionStore, sessionKey, storePath });
+    // Skip persisting clear when image model is temporarily switched.
+    // The provider mismatch is transient and should not clear saved credentials.
+    // However, we must clear the local variable so subsequent logic picks
+    // a correct profile for the image provider instead of returning the
+    // mismatched text-provider profile via the "user" source early return.
+    if (!hasAppliedImageModelOverride) {
+      await clearSessionAuthProfileOverride({ sessionEntry, sessionStore, sessionKey, storePath });
+    }
+    clearedDueToProviderMismatch = true;
     current = undefined;
   }
 
   if (current && order.length > 0 && !order.includes(current)) {
-    await clearSessionAuthProfileOverride({ sessionEntry, sessionStore, sessionKey, storePath });
+    // The current profile is not in the order (e.g., after auth.order changes).
+    // Skip persisting clear when image model is temporarily switched to a DIFFERENT provider.
+    // However, if the provider is the same, we SHOULD persist the clear/rotation
+    // so the session converges to a valid profile instead of repeating the recovery path.
+    // Only set clearedDueToProviderMismatch when there was an actual provider mismatch
+    // (set in the earlier block), not when the profile just fell out of the order.
+    if (!hasAppliedImageModelOverride || !clearedDueToProviderMismatch) {
+      await clearSessionAuthProfileOverride({ sessionEntry, sessionStore, sessionKey, storePath });
+    }
     current = undefined;
   }
 
@@ -127,6 +153,16 @@ export async function resolveSessionAuthProfileOverride(params: {
     return current;
   }
 
+  // When image model is temporarily switched to a DIFFERENT provider, we still need
+  // to rotate auth profiles for the image provider, but we should NOT persist the
+  // change to the session since the provider switch is transient.
+  // The current stored profile is for the original provider and should be preserved.
+  // However, if the image provider is the SAME as the original provider, we should
+  // persist normally since there's no transient switch.
+  // Use clearedDueToProviderMismatch to detect when we had a mismatch, since current
+  // is set to undefined in those branches before skipPersist is evaluated.
+  const skipPersist = hasAppliedImageModelOverride && clearedDueToProviderMismatch;
+
   let next = current;
   if (isNewSession) {
     next = current ? pickNextAvailable(current) : pickFirstAvailable();
@@ -139,6 +175,18 @@ export async function resolveSessionAuthProfileOverride(params: {
   if (!next) {
     return current;
   }
+
+  // Skip persisting auth profile changes when image model is temporarily switched
+  // to a different provider. The current stored profile is for the original provider
+  // and should be preserved for when the session returns to the original provider
+  // after the image turn.
+  // IMPORTANT: Do NOT modify authProfileOverrideSource here - preserving "user"
+  // prevents subsequent non-image turns from rotating away from the user's chosen
+  // account/provider unexpectedly.
+  if (skipPersist) {
+    return next;
+  }
+
   const shouldPersist =
     next !== sessionEntry.authProfileOverride ||
     sessionEntry.authProfileOverrideSource !== "auto" ||
