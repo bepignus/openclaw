@@ -140,6 +140,8 @@ describe("scripts/test-parallel lane planning", () => {
         // the default local planner path.
         OPENCLAW_TEST_SHARDS: "",
         OPENCLAW_TEST_SHARD_INDEX: "",
+        OPENCLAW_TEST_UNIT_FAST_LANES: "1",
+        OPENCLAW_TEST_UNIT_FAST_BATCH_TARGET_MS: "1",
       },
       encoding: "utf8",
     });
